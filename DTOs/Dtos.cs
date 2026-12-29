@@ -204,7 +204,9 @@ public record OrderSummaryDto(
     string? DeliveryTime = null,
     bool DeliveredWithoutPayment = false,
     string? UnpaidDeliveryReason = null,
-    string? ClientFacebookProfileUrl = null
+    string? ClientFacebookProfileUrl = null,
+    int FailedAttemptsCount = 0,
+    string? LastFailureReason = null
 );
 
 public record CreateOrderConsolidationRequest(List<int>? OrderIds, int PrimaryOrderId);
@@ -354,7 +356,8 @@ public record CreateRouteRequest(
     /// Secuencia intercalada de paradas ya optimizadas, con identificadores
     /// "order:{id}" y "tanda:{id}". Solo se usa cuando PreOptimized es true.
     /// </summary>
-    List<string>? OrderedStopIds = null
+    List<string>? OrderedStopIds = null,
+    string? Name = null
 );
 
 public record SkippedStopDto(
@@ -374,7 +377,8 @@ public record PreviewRouteRequest(
     List<Guid>? TandaParticipantIds,
     double? StartLat,
     double? StartLng,
-    int? RouteId = null
+    int? RouteId = null,
+    bool UseRoadOptimizer = false
 );
 
 public record PreviewStopDto(
@@ -404,12 +408,15 @@ public record PreviewRouteResponse(
     int StopsWithoutCoords,
     string? PolylineEncoded = null,
     double? DepotLatitude = null,
-    double? DepotLongitude = null
+    double? DepotLongitude = null,
+    string? OptimizerMessage = null
 );
 
 public record RecomposeRouteRequest(
     List<int> OrderIds,
-    List<Guid>? TandaParticipantIds = null
+    List<Guid>? TandaParticipantIds = null,
+    List<string>? OrderedStopIds = null,
+    bool UseRoadOptimizer = false
 );
 
 public record RecomposeRouteResponse(
@@ -442,8 +449,20 @@ public record RouteDto(
     DateTime? StartedAt,
     List<RouteDeliveryDto> Deliveries,
     List<DriverExpenseDto>? Expenses = null,
-    DateTime? LiquidatedAt = null
+    DateTime? LiquidatedAt = null,
+    string? Name = null
 );
+
+public record RoutesOverviewDto(
+    int ReadyOrdersCount,
+    int ReadyOrdersWithoutCoords,
+    int ReadyTandasCount,
+    int UnsettledCompletedRoutesCount
+);
+
+public record RenameRouteRequest(string Name);
+
+public record UpdateDeliveryNotesRequest(string? Notes);
 
 public record RouteGeometryResponse(
     string? PolylineEncoded,

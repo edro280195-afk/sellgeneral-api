@@ -30,6 +30,63 @@ public class RouteOptimizerEntitlementTests
         Assert.Equal(2, result.OrderedStopIds.Count);
     }
 
+    [Fact]
+    public async Task OptimizeWithRoadNetworkAsync_WithoutOrsKey_FallsBackToLocalWithMessage()
+    {
+        var optimizer = CreateOptimizer(hasTrafficFeature: false);
+
+        var result = await optimizer.OptimizeWithRoadNetworkAsync(CreateStops(), 27.4861, -99.5069);
+
+        Assert.Equal("haversine-fallback", result.Source);
+        Assert.Equal(2, result.OrderedStopIds.Count);
+        Assert.False(string.IsNullOrWhiteSpace(result.Message));
+    }
+
+    [Fact]
+    public async Task OptimizeWithRoadNetworkAsync_WithValidOrsResponse_ReturnsOrsVroomRoute()
+    {
+        var orsJson = """
+        {
+          "code": 0,
+          "unassigned": [],
+          "routes": [
+            {
+              "distance": 4320,
+              "duration": 610,
+              "geometry": "}_se}A~|o}Q??",
+              "steps": [
+                { "type": "start" },
+                { "type": "job", "id": 2 },
+                { "type": "job", "id": 1 }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["OpenRouteService:ApiKey"] = "test-ors-key"
+            })
+            .Build();
+
+        var handler = new StubHttpMessageHandler(orsJson);
+        var optimizer = new RouteOptimizerService(
+            new FakeEntitlementService(hasTrafficFeature: false),
+            new StubHttpClientFactory(new HttpClient(handler)),
+            config,
+            NullLogger<RouteOptimizerService>.Instance);
+
+        var result = await optimizer.OptimizeWithRoadNetworkAsync(CreateStops(), 27.4861, -99.5069);
+
+        Assert.Equal("ors-vroom", result.Source);
+        Assert.Equal(new[] { "order:2", "order:1" }, result.OrderedStopIds);
+        Assert.Equal(4320, result.DistanceMeters);
+        Assert.Equal(610, result.DurationSeconds);
+        Assert.Equal("}_se}A~|o}Q??", result.PolylineEncoded);
+    }
+
     private static RouteOptimizerService CreateOptimizer(bool hasTrafficFeature)
     {
         var config = new ConfigurationBuilder()
@@ -114,6 +171,28 @@ public class RouteOptimizerEntitlementTests
         public HttpClient CreateClient(string name)
         {
             return new HttpClient();
+        }
+    }
+
+    private sealed class StubHttpClientFactory : IHttpClientFactory
+    {
+        private readonly HttpClient _client;
+        public StubHttpClientFactory(HttpClient client) => _client = client;
+        public HttpClient CreateClient(string name) => _client;
+    }
+
+    private sealed class StubHttpMessageHandler : HttpMessageHandler
+    {
+        private readonly string _json;
+        public StubHttpMessageHandler(string json) => _json = json;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(_json, System.Text.Encoding.UTF8, "application/json")
+            };
+            return Task.FromResult(response);
         }
     }
 }

@@ -127,8 +127,12 @@ catch (Exception ex)
 // EPPlus license (NonCommercial)
 ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
 
-// ── HTTP Client (Mercado Pago y otras llamadas externas) ──
+// ── HTTP Client (Mercado Pago, OpenRouteService y otras llamadas externas) ──
 builder.Services.AddHttpClient();
+builder.Services.AddHttpClient("OpenRouteService", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(12);
+});
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton(TimeProvider.System);

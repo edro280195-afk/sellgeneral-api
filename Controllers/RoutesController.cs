@@ -95,14 +95,21 @@ public class RoutesController : ControllerBase
 
         if (!req.Force)
         {
-            var withoutPackages = orders.Where(o => !o.TotalPackages.HasValue).ToList();
+            var withoutPackages = orders.Where(o => !o.PackagesConfirmed && !o.TotalPackages.HasValue).ToList();
             if (withoutPackages.Count > 0)
             {
                 return BadRequest(new
                 {
                     code = "PACKAGES_REQUIRED",
-                    message = "Hay pedidos sin bolsas resueltas. Genera sus bolsas o confirma que no llevan antes de armar la ruta.",
-                    orders = withoutPackages.Select(o => new { id = o.Id, clientName = o.Client?.Name, totalPackages = o.TotalPackages })
+                    message = withoutPackages.Count == 1
+                        ? $"El pedido de {withoutPackages[0].Client?.Name ?? "esta clienta"} no tiene bolsas capturadas. Agrégalas antes de mandarlo a ruta 🛍️"
+                        : $"{withoutPackages.Count} pedidos no tienen bolsas capturadas. Agrégalas antes de mandarlos a ruta 🛍️",
+                    orders = withoutPackages.Select(o => new
+                    {
+                        id = o.Id,
+                        clientName = o.Client?.Name ?? $"#{o.Id}",
+                        totalPackages = o.TotalPackages
+                    }).ToList()
                 });
             }
         }
@@ -150,12 +157,15 @@ public class RoutesController : ControllerBase
             await using var transaction = await _db.Database.BeginTransactionAsync();
             try
             {
+            var customName = req.Name?.Trim();
+            if (customName is { Length: > 100 }) customName = customName[..100];
+
             var route = new DeliveryRoute
             {
                 DriverToken = _tokenService.GenerateAccessToken(),
                 Status = RouteStatus.Pending,
                 CreatedAt = DateTime.UtcNow,
-                Name = $"Ruta {DateTime.Now:dd/MM HH:mm}",
+                Name = !string.IsNullOrWhiteSpace(customName) ? customName : $"Ruta {DateTime.Now:dd/MM HH:mm}",
                 ScheduledDate = DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Utc)
             };
             _db.DeliveryRoutes.Add(route);
@@ -248,7 +258,9 @@ public class RoutesController : ControllerBase
         var centerLat = req.StartLat ?? depot.lat;
         var centerLng = req.StartLng ?? depot.lng;
 
-        var optimized = await _optimizer.OptimizeAsync(allStops, centerLat, centerLng);
+        var optimized = req.UseRoadOptimizer
+            ? await _optimizer.OptimizeWithRoadNetworkAsync(allStops, centerLat, centerLng, HttpContext.RequestAborted)
+            : await _optimizer.OptimizeAsync(allStops, centerLat, centerLng, HttpContext.RequestAborted);
 
         var stopsDto = new List<PreviewStopDto>();
         int idx = 1;
@@ -349,7 +361,8 @@ public class RoutesController : ControllerBase
             StopsWithoutCoords: withoutCoords,
             PolylineEncoded: optimized.PolylineEncoded,
             DepotLatitude: centerLat,
-            DepotLongitude: centerLng
+            DepotLongitude: centerLng,
+            OptimizerMessage: optimized.Message
         ));
     }
 
@@ -530,6 +543,60 @@ public class RoutesController : ControllerBase
         }
     }
 
+    /// <summary>GET /api/routes/overview - Pulso operativo para la pantalla de rutas.</summary>
+    [HttpGet("overview")]
+    public async Task<ActionResult<RoutesOverviewDto>> GetOverview()
+    {
+        var openDeliveryOrderIds = (await _db.Deliveries
+            .Where(d => d.OrderId != null
+                && (d.Status == DeliveryStatus.Pending || d.Status == DeliveryStatus.InTransit)
+                && (d.DeliveryRoute.Status == RouteStatus.Pending || d.DeliveryRoute.Status == RouteStatus.Active))
+            .Select(d => d.OrderId!.Value)
+            .Distinct()
+            .ToListAsync())
+            .ToHashSet();
+
+        var readyOrders = await _db.Orders
+            .Include(o => o.Client)
+            .Where(o => o.OrderType != OrderType.PickUp
+                && o.Status != Models.OrderStatus.Delivered
+                && o.Status != Models.OrderStatus.Canceled)
+            .Select(o => new
+            {
+                o.Id,
+                HasCoords = o.Client != null && o.Client.Latitude.HasValue && o.Client.Longitude.HasValue
+            })
+            .ToListAsync();
+
+        var availableOrders = readyOrders.Where(o => !openDeliveryOrderIds.Contains(o.Id)).ToList();
+        var readyOrdersCount = availableOrders.Count;
+        var readyOrdersWithoutCoords = availableOrders.Count(o => !o.HasCoords);
+
+        var assignedTandaIds = await _db.Deliveries
+            .Where(d => d.TandaParticipantId != null
+                && (d.DeliveryRoute.Status == RouteStatus.Pending || d.DeliveryRoute.Status == RouteStatus.Active))
+            .Select(d => d.TandaParticipantId!.Value)
+            .ToListAsync();
+
+        var readyTandasCount = await _db.TandaParticipants
+            .Where(p => !p.IsDelivered
+                && p.Tanda != null
+                && p.Tanda.Status == "Active"
+                && !assignedTandaIds.Contains(p.Id))
+            .CountAsync();
+
+        var unsettledCompletedCount = await _db.DeliveryRoutes
+            .Where(r => r.Status == RouteStatus.Completed && r.LiquidatedAt == null)
+            .CountAsync();
+
+        return Ok(new RoutesOverviewDto(
+            ReadyOrdersCount: readyOrdersCount,
+            ReadyOrdersWithoutCoords: readyOrdersWithoutCoords,
+            ReadyTandasCount: readyTandasCount,
+            UnsettledCompletedRoutesCount: unsettledCompletedCount
+        ));
+    }
+
     /// <summary>GET /api/routes - Listar rutas optimizado</summary>
     [HttpGet]
     public async Task<ActionResult<List<RouteDto>>> GetAll()
@@ -565,6 +632,7 @@ public class RoutesController : ControllerBase
             CreatedAt: route.CreatedAt,
             StartedAt: route.StartedAt,
             LiquidatedAt: route.LiquidatedAt,
+            Name: string.IsNullOrWhiteSpace(route.Name) ? null : route.Name,
             Deliveries: route.Deliveries.OrderBy(d => d.SortOrder).Select(MapDeliveryToDto).ToList(),
             Expenses: allExpenses
                 .Where(e => e.DeliveryRouteId == route.Id)
@@ -687,6 +755,31 @@ public class RoutesController : ControllerBase
         var route = await _db.DeliveryRoutes.FindAsync(id);
         if (route == null) return NotFound();
         return Ok(await MapRouteDto(id));
+    }
+
+    /// <summary>PATCH /api/routes/{id}/name - Renombra una ruta desde el panel web.</summary>
+    [HttpPatch("{id}/name")]
+    public async Task<IActionResult> RenameRoute(int id, [FromBody] RenameRouteRequest req)
+    {
+        var route = await _db.DeliveryRoutes.FirstOrDefaultAsync(r => r.Id == id);
+        if (route == null) return NotFound("Ruta no encontrada");
+
+        var trimmed = req.Name?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+            return BadRequest(new { message = "El nombre de la ruta no puede estar vacío." });
+        if (trimmed.Length > 100)
+            return BadRequest(new { message = "El nombre de la ruta no puede exceder 100 caracteres." });
+
+        route.Name = trimmed;
+        await _db.SaveChangesAsync();
+
+        if (!string.IsNullOrEmpty(route.DriverToken))
+        {
+            await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken))
+                .SendAsync("RouteUpdated", new { id = route.Id });
+        }
+
+        return Ok(new { route.Id, route.Name });
     }
 
     [HttpGet("{id}/geometry")]
@@ -883,6 +976,32 @@ public class RoutesController : ControllerBase
         return Ok(new { Message = "Orden actualizado correctamente" });
     }
 
+    /// <summary>PATCH /api/routes/{id}/deliveries/{deliveryId}/notes - Edita la nota de una entrega para el chofer.</summary>
+    [HttpPatch("{id}/deliveries/{deliveryId}/notes")]
+    public async Task<IActionResult> UpdateDeliveryNotes(int id, int deliveryId, [FromBody] UpdateDeliveryNotesRequest req)
+    {
+        var route = await _db.DeliveryRoutes.FirstOrDefaultAsync(r => r.Id == id);
+        if (route == null) return NotFound("Ruta no encontrada");
+
+        var delivery = await _db.Deliveries.FirstOrDefaultAsync(d => d.Id == deliveryId && d.DeliveryRouteId == id);
+        if (delivery == null) return NotFound("Entrega no encontrada en esta ruta");
+
+        var notes = req.Notes?.Trim();
+        if (notes is { Length: > 500 })
+            return BadRequest(new { message = "La nota no puede exceder 500 caracteres." });
+
+        delivery.Notes = string.IsNullOrWhiteSpace(notes) ? null : notes;
+        await _db.SaveChangesAsync();
+
+        if (!string.IsNullOrEmpty(route.DriverToken))
+        {
+            await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken))
+                .SendAsync("RouteUpdated", new { id = route.Id });
+        }
+
+        return Ok(new { Message = "Nota actualizada", delivery.Notes });
+    }
+
     // ═══════════════════════════════════════════
     //  MUTACIÓN ATÓMICA DE RUTA 🛠️
     // ═══════════════════════════════════════════
@@ -1010,13 +1129,23 @@ public class RoutesController : ControllerBase
     public async Task<IActionResult> OptimizeRoute(
         int id,
         [FromQuery] double? lat = null,
-        [FromQuery] double? lng = null)
+        [FromQuery] double? lng = null,
+        [FromQuery] bool useRoadOptimizer = false)
     {
-        await OptimizeRouteInternal(id, lat, lng);
-        return Ok(new { Message = "Ruta optimizada correctamente" });
+        var optimized = await OptimizeRouteInternal(id, lat, lng, useRoadOptimizer, HttpContext.RequestAborted);
+        return Ok(new
+        {
+            Message = optimized?.Message ?? "Ruta optimizada correctamente",
+            OptimizerSource = optimized?.Source
+        });
     }
 
-    private async Task OptimizeRouteInternal(int routeId, double? startLat = null, double? startLng = null)
+    private async Task<OptimizedRoute?> OptimizeRouteInternal(
+        int routeId,
+        double? startLat = null,
+        double? startLng = null,
+        bool useRoadOptimizer = false,
+        CancellationToken cancellationToken = default)
     {
         var route = await _db.DeliveryRoutes
             .Include(r => r.Deliveries)
@@ -1030,7 +1159,7 @@ public class RoutesController : ControllerBase
                     .ThenInclude(p => p!.Client)
             .FirstOrDefaultAsync(r => r.Id == routeId);
 
-        if (route == null) return;
+        if (route == null) return null;
 
         var ordersInRoute = await _db.Orders.Where(o => o.DeliveryRouteId == routeId).ToListAsync();
 
@@ -1054,8 +1183,8 @@ public class RoutesController : ControllerBase
         }
         if (fixedAny) await _db.SaveChangesAsync();
 
-        if (!route.Deliveries.Any()) return;
-        if (route.Status == RouteStatus.Completed) return;
+        if (!route.Deliveries.Any()) return null;
+        if (route.Status == RouteStatus.Completed) return null;
 
         var depot = await DepotCenterAsync();
         var lat = startLat ?? depot.lat;
@@ -1078,7 +1207,9 @@ public class RoutesController : ControllerBase
                 consolidation is null ? client?.Longitude : consolidation.PrimaryLongitude);
         }).ToList();
 
-        var optimized = await _optimizer.OptimizeAsync(stops, lat, lng);
+        var optimized = useRoadOptimizer
+            ? await _optimizer.OptimizeWithRoadNetworkAsync(stops, lat, lng, cancellationToken)
+            : await _optimizer.OptimizeAsync(stops, lat, lng, cancellationToken);
 
         for (int i = 0; i < optimized.OrderedStopIds.Count; i++)
         {
@@ -1089,6 +1220,7 @@ public class RoutesController : ControllerBase
 
         await _db.SaveChangesAsync();
         await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("RouteUpdated", new { id = route.Id });
+        return optimized;
     }
 
     private static string StopIdFor(Delivery d) =>
@@ -1452,7 +1584,10 @@ public class RoutesController : ControllerBase
                         consolidation is null ? client?.Latitude : consolidation.PrimaryLatitude,
                         consolidation is null ? client?.Longitude : consolidation.PrimaryLongitude);
                 }).ToList();
-                var optimized = await _optimizer.OptimizeAsync(stops, centerLat, centerLng);
+                var optimized = TryUseRequestedStopOrder(stops, req.OrderedStopIds)
+                    ?? (req.UseRoadOptimizer
+                        ? await _optimizer.OptimizeWithRoadNetworkAsync(stops, centerLat, centerLng, HttpContext.RequestAborted)
+                        : await _optimizer.OptimizeAsync(stops, centerLat, centerLng, HttpContext.RequestAborted));
                 for (int i = 0; i < optimized.OrderedStopIds.Count; i++)
                     if (pendingGroups.TryGetValue(optimized.OrderedStopIds[i], out var groupedDeliveries))
                         foreach (var delivery in groupedDeliveries)
@@ -1516,9 +1651,28 @@ public class RoutesController : ControllerBase
             CreatedAt: route.CreatedAt,
             StartedAt: route.StartedAt,
             LiquidatedAt: route.LiquidatedAt,
+            Name: string.IsNullOrWhiteSpace(route.Name) ? null : route.Name,
             Deliveries: deliveries.Select(MapDeliveryToDto).ToList(),
             Expenses: expenses
         );
+    }
+
+    private static OptimizedRoute? TryUseRequestedStopOrder(
+        IReadOnlyCollection<RouteStop> stops,
+        IReadOnlyCollection<string>? requestedStopIds)
+    {
+        if (requestedStopIds == null) return null;
+
+        var expectedIds = stops.Select(stop => stop.Id).ToHashSet(StringComparer.Ordinal);
+        var requestedIds = requestedStopIds.ToList();
+        if (requestedIds.Count != expectedIds.Count
+            || requestedIds.Distinct(StringComparer.Ordinal).Count() != expectedIds.Count
+            || requestedIds.Any(stopId => !expectedIds.Contains(stopId)))
+        {
+            return null;
+        }
+
+        return new OptimizedRoute(requestedIds, 0, 0, "confirmed-preview");
     }
 
     [HttpDelete("{id}")]

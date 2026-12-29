@@ -103,6 +103,7 @@ public class OrdersController : ControllerBase
             .Include(o => o.Client)
             .Include(o => o.Items)
             .Include(o => o.Payments)
+            .Include(o => o.Deliveries)
             .OrderByDescending(o => o.CreatedAt)
             .ToListAsync();
 

@@ -9,6 +9,8 @@ public class RouteOptimizerService : IRouteOptimizerService
 {
     private const int MaxGoogleStops = 26; // origen + destino + hasta 25 intermedios en Google Routes.
     private const int MaxBasicGeometryStops = 11; // origen + destino + hasta 10 intermedios para el nivel Essentials.
+    private const string OpenRouteServiceEndpoint = "https://api.heigit.org/vroom/v0";
+    private const int MaxOrsLocations = 50;
 
     private readonly IEntitlementService _entitlements;
     private readonly IHttpClientFactory _httpFactory;
@@ -92,6 +94,239 @@ public class RouteOptimizerService : IRouteOptimizerService
         }
 
         return heuristic;
+    }
+
+    public async Task<OptimizedRoute> OptimizeWithRoadNetworkAsync(
+        List<RouteStop> stops,
+        double startLat,
+        double startLng,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (stops == null || stops.Count == 0)
+            return new OptimizedRoute(new List<string>(), 0, 0, "empty");
+
+        var localResult = OptimizeWithHeuristic(stops, startLat, startLng, "haversine+2opt");
+        var withCoords = stops
+            .Where(stop => stop.Latitude.HasValue && stop.Longitude.HasValue)
+            .ToList();
+        var withoutCoords = stops
+            .Where(stop => !stop.Latitude.HasValue || !stop.Longitude.HasValue)
+            .ToList();
+
+        if (withCoords.Count < 2)
+            return localResult;
+
+        var apiKey = _config["OpenRouteService:ApiKey"];
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            // Si no hay llave de ORS configurada, intentar Google Routes si el plan lo permite
+            // antes de caer al respaldo local con aviso explicativo.
+            var hasTraffic = await _entitlements.HasFeatureAsync(Feature.TrafficRouteOptimization, ct);
+            if (hasTraffic)
+            {
+                try
+                {
+                    var googleResult = await TryOptimizeWithGoogleRoutesAsync(stops, startLat, startLng, ct);
+                    if (googleResult is not null)
+                        return googleResult;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Google Routes fallback falló en OptimizeWithRoadNetworkAsync.");
+                }
+            }
+
+            return CreateFallback(localResult,
+                "OpenRouteService todavía no está configurado. Se usó el motor local.");
+        }
+
+        if (withCoords.Count + 1 > MaxOrsLocations)
+        {
+            return CreateFallback(localResult,
+                $"ORS admite hasta {MaxOrsLocations - 1} entregas más la base por cálculo. Se usó el motor local.");
+        }
+
+        if (!IsValidCoordinate(startLat, startLng)
+            || withCoords.Any(stop => !IsValidCoordinate(stop.Latitude!.Value, stop.Longitude!.Value))
+            || stops.Select(stop => stop.Id).Distinct(StringComparer.Ordinal).Count() != stops.Count)
+        {
+            return CreateFallback(localResult,
+                "Hay ubicaciones incompletas o inválidas. Se usó el motor local.");
+        }
+
+        var stopByJobId = withCoords
+            .Select((stop, index) => new { JobId = index + 1, Stop = stop })
+            .ToDictionary(item => item.JobId, item => item.Stop.Id);
+
+        var payload = new
+        {
+            jobs = withCoords.Select((stop, index) => new
+            {
+                id = index + 1,
+                location = new[] { stop.Longitude!.Value, stop.Latitude!.Value }
+            }),
+            vehicles = new[]
+            {
+                new
+                {
+                    id = 1,
+                    profile = "driving-car",
+                    start = new[] { startLng, startLat },
+                    costs = new { per_hour = 3600, per_km = 0 }
+                }
+            },
+            options = new { g = true }
+        };
+
+        try
+        {
+            var client = _httpFactory.CreateClient("OpenRouteService");
+            using var request = new HttpRequestMessage(HttpMethod.Post, OpenRouteServiceEndpoint);
+            request.Headers.TryAddWithoutValidation("Authorization", apiKey);
+            request.Content = JsonContent.Create(payload);
+
+            using var response = await client.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                ct);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning(
+                    "ORS respondió HTTP {StatusCode} para una ruta con {StopCount} entregas; se usará el motor local.",
+                    (int)response.StatusCode,
+                    withCoords.Count);
+                return CreateFallback(localResult,
+                    "OpenRouteService no respondió correctamente. Se usó el motor local.");
+            }
+
+            await using var responseStream = await response.Content.ReadAsStreamAsync(ct);
+            using var document = await JsonDocument.ParseAsync(responseStream, cancellationToken: ct);
+            var root = document.RootElement;
+
+            if (root.TryGetProperty("code", out var responseCode)
+                && responseCode.ValueKind == JsonValueKind.Number
+                && responseCode.TryGetInt32(out var code)
+                && code != 0)
+            {
+                return CreateFallback(localResult,
+                    "OpenRouteService no pudo calcular este recorrido. Se usó el motor local.");
+            }
+
+            if (root.TryGetProperty("unassigned", out var unassigned)
+                && unassigned.ValueKind == JsonValueKind.Array
+                && unassigned.GetArrayLength() > 0)
+            {
+                return CreateFallback(localResult,
+                    "OpenRouteService no pudo ubicar todas las entregas. Se usó el motor local.");
+            }
+
+            if (!root.TryGetProperty("routes", out var routes)
+                || routes.ValueKind != JsonValueKind.Array
+                || routes.GetArrayLength() != 1)
+            {
+                return CreateFallback(localResult,
+                    "OpenRouteService devolvió una ruta incompleta. Se usó el motor local.");
+            }
+
+            var route = routes[0];
+            if (!route.TryGetProperty("steps", out var steps)
+                || steps.ValueKind != JsonValueKind.Array)
+            {
+                return CreateFallback(localResult,
+                    "OpenRouteService no devolvió el orden de las entregas. Se usó el motor local.");
+            }
+
+            var orderedStops = new List<string>(withCoords.Count);
+            var assignedJobIds = new HashSet<int>();
+            foreach (var step in steps.EnumerateArray())
+            {
+                if (!step.TryGetProperty("type", out var type)
+                    || type.ValueKind != JsonValueKind.String
+                    || !string.Equals(type.GetString(), "job", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!step.TryGetProperty("id", out var idElement)
+                    || !idElement.TryGetInt32(out var jobId)
+                    || !stopByJobId.TryGetValue(jobId, out var stopId)
+                    || !assignedJobIds.Add(jobId))
+                {
+                    return CreateFallback(localResult,
+                        "OpenRouteService devolvió identificadores incompletos. Se usó el motor local.");
+                }
+
+                orderedStops.Add(stopId);
+            }
+
+            if (assignedJobIds.Count != withCoords.Count)
+            {
+                return CreateFallback(localResult,
+                    "OpenRouteService no incluyó todas las entregas. Se usó el motor local.");
+            }
+
+            orderedStops.AddRange(withoutCoords.Select(stop => stop.Id));
+            var distanceMeters = ReadNonNegativeInt(route, "distance");
+            var durationSeconds = ReadNonNegativeInt(route, "duration");
+            var geometry = route.TryGetProperty("geometry", out var geometryElement)
+                && geometryElement.ValueKind == JsonValueKind.String
+                    ? geometryElement.GetString()
+                    : null;
+
+            if (distanceMeters <= 0 || durationSeconds <= 0 || string.IsNullOrWhiteSpace(geometry))
+            {
+                return CreateFallback(localResult,
+                    "OpenRouteService devolvió datos incompletos para dibujar la ruta. Se usó el motor local.");
+            }
+
+            return new OptimizedRoute(
+                orderedStops,
+                distanceMeters,
+                durationSeconds,
+                "ors-vroom",
+                geometry);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException
+            or HttpRequestException
+            or JsonException
+            or InvalidOperationException)
+        {
+            _logger.LogWarning(ex,
+                "Falló ORS para una ruta con {StopCount} entregas; se usará el motor local.",
+                withCoords.Count);
+            return CreateFallback(localResult,
+                "No se pudo conectar con OpenRouteService. Se usó el motor local.");
+        }
+    }
+
+    private static OptimizedRoute CreateFallback(OptimizedRoute localResult, string message) =>
+        localResult with { Source = "haversine-fallback", Message = message };
+
+    private static bool IsValidCoordinate(double latitude, double longitude) =>
+        double.IsFinite(latitude)
+        && double.IsFinite(longitude)
+        && latitude is >= -90 and <= 90
+        && longitude is >= -180 and <= 180;
+
+    private static int ReadNonNegativeInt(JsonElement parent, string propertyName)
+    {
+        if (!parent.TryGetProperty(propertyName, out var value)
+            || value.ValueKind != JsonValueKind.Number)
+        {
+            return 0;
+        }
+
+        var parsed = value.TryGetInt32(out var integer)
+            ? integer
+            : (int)Math.Round(value.GetDouble());
+        return Math.Max(0, parsed);
     }
 
     public async Task<OptimizedRoute> GetRoadGeometryAsync(

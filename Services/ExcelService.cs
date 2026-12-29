@@ -323,7 +323,15 @@ public class ExcelService : IExcelService
             DeliveryTime: order.DeliveryTime,
             DeliveredWithoutPayment: order.DeliveredWithoutPayment,
             UnpaidDeliveryReason: order.UnpaidDeliveryReason,
-            ClientFacebookProfileUrl: client?.FacebookProfileUrl
+            ClientFacebookProfileUrl: client?.FacebookProfileUrl,
+            FailedAttemptsCount: (order.Deliveries ?? Enumerable.Empty<Delivery>())
+                .Count(d => d.Status == DeliveryStatus.NotDelivered),
+            LastFailureReason: (order.Deliveries ?? Enumerable.Empty<Delivery>())
+                .Where(d => d.Status == DeliveryStatus.NotDelivered && !string.IsNullOrWhiteSpace(d.FailureReason))
+                .OrderByDescending(d => d.DeliveredAt ?? DateTime.MinValue)
+                .ThenByDescending(d => d.Id)
+                .Select(d => d.FailureReason)
+                .FirstOrDefault()
         );
     }
 }
