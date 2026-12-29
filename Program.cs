@@ -323,6 +323,7 @@ builder.Services.AddScoped<IRouteOptimizerService, RouteOptimizerService>();
 builder.Services.AddScoped<IGeocodingService, GeocodingService>();
 builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddScoped<IPosService, PosService>();
+builder.Services.AddScoped<ITandaPaymentOcrService, TandaPaymentOcrService>();
 builder.Services.AddScoped<ITandaService, TandaService>();
 builder.Services.AddScoped<IRaffleService, RaffleService>();
 // Scoped (antes Singleton): ahora resuelve la carpeta de subida por tenant ({slug}/...)

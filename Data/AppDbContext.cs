@@ -52,7 +52,9 @@ public class AppDbContext : DbContext
     public DbSet<TandaProduct> TandaProducts => Set<TandaProduct>();
     public DbSet<Tanda> Tandas => Set<Tanda>();
     public DbSet<TandaParticipant> TandaParticipants => Set<TandaParticipant>();
+    public DbSet<TandaParticipantItem> TandaParticipantItems => Set<TandaParticipantItem>();
     public DbSet<TandaPayment> TandaPayments => Set<TandaPayment>();
+    public DbSet<TandaPaymentProof> TandaPaymentProofs => Set<TandaPaymentProof>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<LoyaltyTransaction> LoyaltyTransactions => Set<LoyaltyTransaction>();
     public DbSet<LoyaltyReward> LoyaltyRewards => Set<LoyaltyReward>();
@@ -282,10 +284,70 @@ public class AppDbContext : DbContext
                   .HasDefaultValueSql("NOW()");
         });
 
-        modelBuilder.Entity<TandaParticipant>()
-            .HasIndex(tp => new { tp.TandaId, tp.AssignedTurn })
-            .IsUnique()
-            .HasDatabaseName("IX_TandaParticipant_Tanda_Turn");
+        modelBuilder.Entity<TandaParticipant>(entity =>
+        {
+            entity.HasIndex(tp => new { tp.TandaId, tp.AssignedTurn })
+                  .IsUnique()
+                  .HasDatabaseName("IX_TandaParticipant_Tanda_Turn");
+
+            // El enlace personal de la participante resuelve el tenant sin sesión; debe ser globalmente único.
+            entity.HasIndex(tp => tp.PublicAccessToken)
+                  .IsUnique()
+                  .HasDatabaseName("IX_TandaParticipant_PublicAccessToken");
+        });
+
+        modelBuilder.Entity<TandaParticipantItem>(entity =>
+        {
+            entity.HasIndex(i => i.ParticipantId);
+            entity.HasIndex(i => i.ProductId);
+
+            entity.HasOne(i => i.Participant)
+                  .WithMany(p => p.Items)
+                  .HasForeignKey(i => i.ParticipantId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(i => i.Product)
+                  .WithMany()
+                  .HasForeignKey(i => i.ProductId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<TandaPayment>(entity =>
+        {
+            entity.HasIndex(p => p.DeliveryRouteId);
+
+            entity.HasOne(p => p.DeliveryRoute)
+                  .WithMany()
+                  .HasForeignKey(p => p.DeliveryRouteId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<TandaPaymentProof>(entity =>
+        {
+            entity.HasIndex(p => new { p.ParticipantId, p.WeekNumber })
+                  .HasDatabaseName("IX_TandaPaymentProof_Participant_Week");
+
+            entity.HasIndex(p => p.Status)
+                  .HasDatabaseName("IX_TandaPaymentProof_Status");
+
+            entity.HasIndex(p => p.TandaId);
+            entity.HasIndex(p => p.RegisteredPaymentId);
+
+            entity.HasOne(p => p.Participant)
+                  .WithMany(tp => tp.PaymentProofs)
+                  .HasForeignKey(p => p.ParticipantId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(p => p.Tanda)
+                  .WithMany()
+                  .HasForeignKey(p => p.TandaId)
+                  .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(p => p.RegisteredPayment)
+                  .WithMany()
+                  .HasForeignKey(p => p.RegisteredPaymentId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
 
         // --- RELACIONES & CONFIGURACIONES ---
 

@@ -15,7 +15,7 @@ namespace EntregasApi.Controllers;
 
 [ApiController]
 [Route("api/public-tanda")]
-[AllowAnonymous] 
+[AllowAnonymous]
 public class PublicTandaController : ControllerBase
 {
     private const string CardPaymentsNotConfiguredMessage =
@@ -49,12 +49,12 @@ public class PublicTandaController : ControllerBase
 
     [HttpGet("{token}")]
     [EnableRateLimiting(SecurityRateLimitPolicies.PublicTokenRead)]
-    public async Task<IActionResult> GetTandaByToken(string token)
+    public async Task<IActionResult> GetTandaByToken(string token, CancellationToken cancellationToken)
     {
         try
         {
-            var tanda = await _tandaService.GetTandaByTokenAsync(token);
-            
+            var tanda = await _tandaService.GetTandaByTokenAsync(token, cancellationToken);
+
             if (tanda == null)
             {
                 return NotFound(new { message = "Tanda no encontrada o enlace inválido." });
@@ -68,14 +68,83 @@ public class PublicTandaController : ControllerBase
         }
     }
 
+    [HttpPost("{token}/payment-proofs")]
+    [EnableRateLimiting(SecurityRateLimitPolicies.PublicTokenWrite)]
+    [RequestSizeLimit(8_000_000)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> UploadPaymentProof(
+        string token,
+        [FromForm] int weekNumber,
+        [FromForm] decimal? amountClaimed,
+        [FromForm] IFormFile? file,
+        CancellationToken cancellationToken)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { message = "Selecciona la foto de tu comprobante." });
+        if (file.Length > 8_000_000)
+            return BadRequest(new { message = "La imagen no puede superar 8 MB." });
+
+        try
+        {
+            await using var stream = file.OpenReadStream();
+            var result = await _tandaService.UploadPaymentProofAsync(
+                token,
+                weekNumber,
+                amountClaimed ?? 0,
+                stream,
+                file.FileName,
+                file.ContentType,
+                cancellationToken);
+
+            try
+            {
+                await _hub.Clients.Group(SignalRGroupNames.Admins(result.BusinessId)).SendAsync("TandaPaymentProofSubmitted", new
+                {
+                    result.Proof.Id,
+                    result.TandaId,
+                    result.ParticipantName,
+                    result.Proof.WeekNumber,
+                    result.Proof.AmountClaimed
+                }, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "No se pudo notificar por SignalR el comprobante de tanda {TandaId}.", result.TandaId);
+            }
+
+            try
+            {
+                await _push.SendNotificationToBusinessOwnersAsync(
+                    result.BusinessId,
+                    "💖 Nuevo comprobante de tanda",
+                    $"{result.ParticipantName} envió su comprobante de la semana {result.Proof.WeekNumber}.",
+                    url: $"/admin/tandas/{result.TandaId}",
+                    tag: "tanda-payment-proof");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "No se pudo enviar push a dueñas por comprobante de tanda {TandaId}.", result.TandaId);
+            }
+
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (Exception)
+        {
+            return StatusCode(500, new { message = "No se pudo recibir el comprobante." });
+        }
+    }
+
     /// <summary>
     /// GET /tanda-view/{token} - Atiende el enlace público directo de la tanda.
     /// Si existe wwwroot/index.html, sirve el SPA Angular.
-    /// Si no existe archivo físico SPA, renderiza la vista pública enriquecida en HTML.
     /// </summary>
     [HttpGet("/tanda-view/{token}")]
     [AllowAnonymous]
-    public async Task<IActionResult> ServeTandaWebPage(string token)
+    public async Task<IActionResult> ServeTandaWebPage(string token, CancellationToken cancellationToken)
     {
         var indexPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "index.html");
         if (System.IO.File.Exists(indexPath))
@@ -83,7 +152,7 @@ public class PublicTandaController : ControllerBase
             return PhysicalFile(indexPath, "text/html");
         }
 
-        var tanda = await _tandaService.GetTandaByTokenAsync(token);
+        var tanda = await _tandaService.GetTandaByTokenAsync(token, cancellationToken);
         if (tanda == null)
         {
             return Content(@"<!DOCTYPE html>
@@ -125,54 +194,29 @@ public class PublicTandaController : ControllerBase
     <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
     <title>{tanda.Name} - Neni's App 🎀</title>
     <script src=""https://cdn.tailwindcss.com""></script>
-    <link href=""https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&display=swap"" rel=""stylesheet"">
-    <style>body {{ font-family: 'Outfit', sans-serif; }}</style>
 </head>
 <body class=""bg-gradient-to-b from-pink-50 via-rose-50 to-purple-50 min-h-screen text-stone-800 p-4 sm:p-6"">
     <div class=""max-w-md mx-auto pt-6 space-y-6"">
-        <!-- Hero Header -->
         <div class=""text-center"">
             <div class=""text-5xl mb-2"">🎀</div>
             <h1 class=""text-3xl font-black text-pink-600 tracking-tight mb-1"">{tanda.Name}</h1>
             <p class=""text-rose-500 font-medium text-sm"">¡Creciendo juntas en grupo! ✨</p>
         </div>
-
-        <!-- Banner App Download -->
-        <div class=""bg-gradient-to-br from-pink-500 via-rose-500 to-purple-600 p-6 text-white shadow-2xl rounded-[2.5rem] relative overflow-hidden border-2 border-white/40"">
-            <div class=""relative z-10 space-y-3"">
-                <div class=""inline-flex items-center gap-1.5 bg-white/20 backdrop-blur-md px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest text-pink-100"">
-                    ✨ Neni's App Clientas
-                </div>
-                <h3 class=""text-xl font-black leading-tight"">¡Lleva tus Tandas y Compras en tu celular! 📲</h3>
-                <p class=""text-xs text-pink-100 font-medium leading-relaxed"">Descarga la app oficial para recibir notificaciones de tu turno en tiempo real y abonar en 1 toque.</p>
-                <div class=""flex flex-wrap gap-2 pt-1"">
-                    <a href=""https://nenisapp.com/download"" target=""_blank"" class=""flex items-center gap-2 bg-white text-pink-900 font-black text-xs px-4 py-2.5 rounded-2xl shadow-lg"">🍎 App Store</a>
-                    <a href=""https://nenisapp.com/download"" target=""_blank"" class=""flex items-center gap-2 bg-white/20 border border-white/40 text-white font-black text-xs px-4 py-2.5 rounded-2xl backdrop-blur-md"">🤖 Google Play</a>
-                </div>
-            </div>
-        </div>
-
-        <!-- Tanda Details Card -->
         <div class=""bg-white/90 rounded-[2.5rem] p-6 shadow-xl border border-pink-100 text-center space-y-3"">
             <p class=""text-[10px] font-black text-pink-400 uppercase tracking-widest"">Estado de la Tanda</p>
-            <div class=""text-4xl font-black text-pink-950 font-display"">Semana {tanda.CurrentWeek} de {tanda.TotalWeeks}</div>
+            <div class=""text-4xl font-black text-pink-950"">Semana {tanda.CurrentWeek} de {tanda.TotalWeeks}</div>
             <div class=""bg-pink-100/60 px-4 py-2 rounded-2xl inline-block text-xs font-black text-pink-700 border border-pink-200"">
                 💰 Abono Semanal: ${tanda.WeeklyAmount:N2} MXN
             </div>
         </div>
-
-        <!-- Participants List -->
         <div class=""bg-white/90 rounded-[2.5rem] p-6 shadow-xl border border-pink-100 space-y-3"">
             <h3 class=""text-xs font-black text-pink-400 uppercase tracking-widest mb-3"">Turnos del Grupo</h3>
-            <div class=""space-y-2"">
-                {participantsHtml}
-            </div>
+            <div class=""space-y-2"">{participantsHtml}</div>
         </div>
     </div>
 </body>
 </html>", "text/html");
     }
-
 
     [HttpPost("{token}/payment/card")]
     [EnableRateLimiting(SecurityRateLimitPolicies.PublicTokenWrite)]
@@ -187,15 +231,35 @@ public class PublicTandaController : ControllerBase
 
         var tanda = await _db.Tandas
             .IgnoreQueryFilters()
-            .Include(t => t.Participants)
-                .ThenInclude(p => p.Client)
+            .Include(t => t.Participants).ThenInclude(p => p.Client)
+            .Include(t => t.Participants).ThenInclude(p => p.Items)
             .FirstOrDefaultAsync(t => t.AccessToken == token);
 
+        TandaParticipant? participant = null;
+        if (tanda == null)
+        {
+            participant = await _db.TandaParticipants
+                .IgnoreQueryFilters()
+                .Include(p => p.Client)
+                .Include(p => p.Items)
+                .FirstOrDefaultAsync(p => p.PublicAccessToken == token);
+
+            if (participant != null)
+            {
+                tanda = await _db.Tandas
+                    .IgnoreQueryFilters()
+                    .Include(t => t.Participants).ThenInclude(p => p.Client)
+                    .Include(t => t.Participants).ThenInclude(p => p.Items)
+                    .FirstOrDefaultAsync(t => t.Id == participant.TandaId);
+            }
+        }
 
         if (tanda == null) return NotFound("Tanda no encontrada.");
 
-        var participant = tanda.Participants.FirstOrDefault(p => p.Id == req.ParticipantId);
+        participant ??= tanda.Participants.FirstOrDefault(p => p.Id == req.ParticipantId);
         if (participant == null) return NotFound("Participante no encontrado en esta tanda.");
+
+        var chargeAmount = TandaService.CalculateParticipantWeeklyAmount(participant, tanda);
 
         var business = await _db.Businesses
             .AsNoTracking()
@@ -213,7 +277,7 @@ public class PublicTandaController : ControllerBase
 
         var paymentBody = new
         {
-            transaction_amount = tanda.WeeklyAmount,
+            transaction_amount = chargeAmount,
             token = req.CardToken,
             description = $"Tanda {tanda.Name} - Semana {req.WeekNumber}",
             installments = 1,
@@ -255,8 +319,9 @@ public class PublicTandaController : ControllerBase
                     BusinessId = tanda.BusinessId,
                     ParticipantId = participant.Id,
                     WeekNumber = req.WeekNumber,
-                    AmountPaid = tanda.WeeklyAmount,
+                    AmountPaid = chargeAmount,
                     PaymentDate = DateTime.UtcNow,
+                    PaymentMethod = "Tarjeta",
                     IsVerified = true,
                     Notes = $"MP#{mpResult.Id} (Tarjeta)"
                 };
@@ -268,19 +333,17 @@ public class PublicTandaController : ControllerBase
                 {
                     TandaId = tanda.Id,
                     ParticipantName = clientName,
-                    Amount = tanda.WeeklyAmount,
+                    Amount = chargeAmount,
                     Type = "tanda_card_payment"
                 });
 
-                // Aviso a la vendedora: dueña y administradoras de ESTE negocio. El pago ya
-                // quedó registrado: un fallo del push no debe decirle a la clienta que no se procesó.
                 try
                 {
                     await _push.SendNotificationToBusinessOwnersAsync(
                         tanda.BusinessId,
-                        $"Pago tanda: ${tanda.WeeklyAmount:F2}",
+                        $"Pago tanda: ${chargeAmount:F2}",
                         $"{clientName} pago la semana {req.WeekNumber} de {tanda.Name}.",
-                        url: "/tandas",
+                        url: $"/admin/tandas/{tanda.Id}",
                         tag: "tanda-payment"
                     );
                 }

@@ -3224,6 +3224,20 @@ namespace EntregasApi.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("currency");
+
+                    b.Property<decimal?>("ExchangeRate")
+                        .HasColumnType("decimal(12, 4)")
+                        .HasColumnName("exchange_rate");
+
+                    b.Property<decimal?>("ItemCost")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("item_cost");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(255)
@@ -3286,6 +3300,11 @@ namespace EntregasApi.Migrations
                         .HasDefaultValue(1)
                         .HasColumnName("business_id");
 
+                    b.Property<string>("Currency")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("currency");
+
                     b.Property<int>("CustomerId")
                         .HasColumnType("integer")
                         .HasColumnName("customer_id");
@@ -3294,9 +3313,23 @@ namespace EntregasApi.Migrations
                         .HasColumnType("date")
                         .HasColumnName("delivery_date");
 
+                    b.Property<decimal?>("ExchangeRate")
+                        .HasColumnType("decimal(12, 4)")
+                        .HasColumnName("exchange_rate");
+
                     b.Property<bool>("IsDelivered")
                         .HasColumnType("boolean")
                         .HasColumnName("is_delivered");
+
+                    b.Property<decimal?>("ItemCost")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("item_cost");
+
+                    b.Property<string>("PublicAccessToken")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("public_access_token");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -3314,7 +3347,7 @@ namespace EntregasApi.Migrations
                         .HasColumnName("variant");
 
                     b.Property<decimal?>("WeeklyAmount")
-                        .HasColumnType("numeric")
+                        .HasColumnType("decimal(12, 2)")
                         .HasColumnName("weekly_amount");
 
                     b.HasKey("Id");
@@ -3323,11 +3356,70 @@ namespace EntregasApi.Migrations
 
                     b.HasIndex("CustomerId");
 
+                    b.HasIndex("PublicAccessToken")
+                        .IsUnique()
+                        .HasDatabaseName("IX_TandaParticipant_PublicAccessToken");
+
                     b.HasIndex("TandaId", "AssignedTurn")
                         .IsUnique()
                         .HasDatabaseName("IX_TandaParticipant_Tanda_Turn");
 
                     b.ToTable("tanda_participants");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.TandaParticipantItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("BusinessId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("business_id");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("participant_id");
+
+                    b.Property<Guid?>("ProductId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("product_id");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("product_name");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("unit_price");
+
+                    b.Property<string>("Variant")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("variant");
+
+                    b.Property<decimal?>("WeeklyAmount")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("weekly_amount");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("ParticipantId");
+
+                    b.HasIndex("ProductId");
+
+                    b.ToTable("tanda_participant_items");
                 });
 
             modelBuilder.Entity("EntregasApi.Models.TandaPayment", b =>
@@ -3347,6 +3439,18 @@ namespace EntregasApi.Migrations
                         .HasDefaultValue(1)
                         .HasColumnName("business_id");
 
+                    b.Property<int?>("DeliveryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("delivery_id");
+
+                    b.Property<int?>("DeliveryRouteId")
+                        .HasColumnType("integer")
+                        .HasColumnName("delivery_route_id");
+
+                    b.Property<DateTime?>("DepositDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deposit_date");
+
                     b.Property<bool>("IsVerified")
                         .HasColumnType("boolean")
                         .HasColumnName("is_verified");
@@ -3354,6 +3458,18 @@ namespace EntregasApi.Migrations
                     b.Property<string>("Notes")
                         .HasColumnType("text")
                         .HasColumnName("notes");
+
+                    b.Property<decimal?>("OcrAmount")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("ocr_amount");
+
+                    b.Property<decimal?>("OcrConfidence")
+                        .HasColumnType("numeric")
+                        .HasColumnName("ocr_confidence");
+
+                    b.Property<string>("OcrText")
+                        .HasColumnType("text")
+                        .HasColumnName("ocr_text");
 
                     b.Property<Guid>("ParticipantId")
                         .HasColumnType("uuid")
@@ -3363,9 +3479,24 @@ namespace EntregasApi.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("payment_date");
 
+                    b.Property<string>("PaymentMethod")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("payment_method");
+
                     b.Property<decimal>("PenaltyPaid")
                         .HasColumnType("decimal(12, 2)")
                         .HasColumnName("penalty_paid");
+
+                    b.Property<string>("ProofUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("proof_url");
+
+                    b.Property<string>("RegisteredBy")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("registered_by");
 
                     b.Property<int>("WeekNumber")
                         .HasColumnType("integer")
@@ -3375,9 +3506,113 @@ namespace EntregasApi.Migrations
 
                     b.HasIndex("BusinessId");
 
+                    b.HasIndex("DeliveryRouteId");
+
                     b.HasIndex("ParticipantId");
 
                     b.ToTable("payments");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.TandaPaymentProof", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("AmountClaimed")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("amount_claimed");
+
+                    b.Property<int>("BusinessId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("business_id");
+
+                    b.Property<DateTime?>("DepositDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deposit_date");
+
+                    b.Property<string>("FileType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("file_type");
+
+                    b.Property<string>("FileUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("file_url");
+
+                    b.Property<decimal?>("OcrAmount")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("ocr_amount");
+
+                    b.Property<decimal?>("OcrConfidence")
+                        .HasColumnType("numeric")
+                        .HasColumnName("ocr_confidence");
+
+                    b.Property<string>("OcrText")
+                        .HasColumnType("text")
+                        .HasColumnName("ocr_text");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("participant_id");
+
+                    b.Property<Guid?>("RegisteredPaymentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("registered_payment_id");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("rejection_reason");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("SubmittedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("submitted_at");
+
+                    b.Property<Guid>("TandaId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tanda_id");
+
+                    b.Property<int>("WeekNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("week_number");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("RegisteredPaymentId");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("IX_TandaPaymentProof_Status");
+
+                    b.HasIndex("TandaId");
+
+                    b.HasIndex("ParticipantId", "WeekNumber")
+                        .HasDatabaseName("IX_TandaPaymentProof_Participant_Week");
+
+                    b.ToTable("tanda_payment_proofs");
                 });
 
             modelBuilder.Entity("EntregasApi.Models.TandaProduct", b =>
@@ -4268,7 +4503,7 @@ namespace EntregasApi.Migrations
                     b.Navigation("Tanda");
                 });
 
-            modelBuilder.Entity("EntregasApi.Models.TandaPayment", b =>
+            modelBuilder.Entity("EntregasApi.Models.TandaParticipantItem", b =>
                 {
                     b.HasOne("EntregasApi.Models.Business", null)
                         .WithMany()
@@ -4277,12 +4512,75 @@ namespace EntregasApi.Migrations
                         .IsRequired();
 
                     b.HasOne("EntregasApi.Models.TandaParticipant", "Participant")
+                        .WithMany("Items")
+                        .HasForeignKey("ParticipantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("EntregasApi.Models.TandaProduct", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Participant");
+
+                    b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.TandaPayment", b =>
+                {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EntregasApi.Models.DeliveryRoute", "DeliveryRoute")
+                        .WithMany()
+                        .HasForeignKey("DeliveryRouteId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EntregasApi.Models.TandaParticipant", "Participant")
                         .WithMany("Payments")
                         .HasForeignKey("ParticipantId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.Navigation("DeliveryRoute");
+
                     b.Navigation("Participant");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.TandaPaymentProof", b =>
+                {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EntregasApi.Models.TandaParticipant", "Participant")
+                        .WithMany("PaymentProofs")
+                        .HasForeignKey("ParticipantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("EntregasApi.Models.TandaPayment", "RegisteredPayment")
+                        .WithMany()
+                        .HasForeignKey("RegisteredPaymentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EntregasApi.Models.Tanda", "Tanda")
+                        .WithMany()
+                        .HasForeignKey("TandaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Participant");
+
+                    b.Navigation("RegisteredPayment");
+
+                    b.Navigation("Tanda");
                 });
 
             modelBuilder.Entity("EntregasApi.Models.TandaProduct", b =>
@@ -4405,6 +4703,10 @@ namespace EntregasApi.Migrations
 
             modelBuilder.Entity("EntregasApi.Models.TandaParticipant", b =>
                 {
+                    b.Navigation("Items");
+
+                    b.Navigation("PaymentProofs");
+
                     b.Navigation("Payments");
                 });
 #pragma warning restore 612, 618
