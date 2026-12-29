@@ -195,11 +195,62 @@ public record OrderSummaryDto(
     int? MergedIntoOrderId = null,
     DateTime? MergedAt = null,
     int OrderNumber = 0,
-    int? MergedIntoOrderNumber = null
+    int? MergedIntoOrderNumber = null,
+    int? OrderConsolidationId = null,
+    int? ConsolidationOwnerClientId = null,
+    string? ConsolidationOwnerNameSnapshot = null,
+    bool PackagesConfirmed = false,
+    bool IsOpenDate = false,
+    string? DeliveryTime = null,
+    bool DeliveredWithoutPayment = false,
+    string? UnpaidDeliveryReason = null,
+    string? ClientFacebookProfileUrl = null
 );
 
-/// <summary>POST /api/orders/{targetOrderId}/merge — fusiona sourceOrderId dentro del pedido de la URL.</summary>
-public record MergeOrdersRequest(int SourceOrderId);
+public record CreateOrderConsolidationRequest(List<int>? OrderIds, int PrimaryOrderId);
+
+public record OrderConsolidationMemberDto(
+    int OrderId,
+    int OwnerClientId,
+    string OwnerNameSnapshot,
+    OrderSummaryDto Order
+);
+
+public record OrderConsolidationDto(
+    int Id,
+    int PrimaryOrderId,
+    int PrimaryClientId,
+    string PrimaryClientName,
+    string PrimaryAddress,
+    double? PrimaryLatitude,
+    double? PrimaryLongitude,
+    string? DeliveryInstructions,
+    DateTime CreatedAtUtc,
+    List<OrderConsolidationMemberDto> Orders,
+    decimal Total,
+    decimal AmountPaid,
+    decimal BalanceDue
+);
+
+public record ConsolidationOwnerSummaryDto(
+    int OwnerClientId,
+    string OwnerName,
+    List<int> OrderIds,
+    decimal Total,
+    decimal BalanceDue
+);
+
+/// <summary>
+/// POST /api/orders/{targetOrderId}/merge — fusiona sourceOrderId dentro del pedido de la URL.
+/// Si ambos pedidos pertenecen a 2 registros de Client pero en realidad son la misma persona
+/// (ej. cambió de nombre en Facebook), enviar MergeClients = true fusiona también las fichas
+/// de clienta y conserva el otro nombre como alias.
+/// </summary>
+public record MergeOrdersRequest(
+    int SourceOrderId,
+    bool MergeClients = false,
+    bool UseSourceClientName = false
+);
 
 
 public record ClientDto(
@@ -214,7 +265,8 @@ public record ClientDto(
     string? DeliveryInstructions = null,
     double? Latitude = null,
     double? Longitude = null,
-    List<string>? Aliases = null
+    List<string>? Aliases = null,
+    string? FacebookProfileUrl = null
 );
 
 public record OrderTrackingDto(
@@ -265,7 +317,13 @@ public record ManualOrderRequest(
     // siempre se crea uno nuevo aunque existan pedidos abiertos.
     bool ForceNew = false,
     double? ClientLatitude = null,
-    double? ClientLongitude = null
+    double? ClientLongitude = null,
+    bool IsOpenDate = false,
+    string? Tags = null,
+    decimal? InitialPaymentAmount = null,
+    string? InitialPaymentMethod = null,
+    int? TotalPackages = null,
+    string? DeliveryTime = null
 );
 public record ManualOrderItem(
     string ProductName,
@@ -315,7 +373,8 @@ public record PreviewRouteRequest(
     List<int>? OrderIds,
     List<Guid>? TandaParticipantIds,
     double? StartLat,
-    double? StartLng
+    double? StartLng,
+    int? RouteId = null
 );
 
 public record PreviewStopDto(
@@ -330,7 +389,10 @@ public record PreviewStopDto(
     decimal Total,
     bool HasCoords,
     string? TandaName,
-    int? TandaWeek
+    int? TandaWeek,
+    int? ConsolidationId = null,
+    List<int>? ConsolidationOrderIds = null,
+    List<ConsolidationOwnerSummaryDto>? ConsolidationOwners = null
 );
 
 public record PreviewRouteResponse(
@@ -427,7 +489,11 @@ public record RouteDeliveryDto(
     string? TandaProductName = null,
     int? TandaWeek = null,
     int? TandaTotalWeeks = null,
-    string? TandaVariant = null
+    string? TandaVariant = null,
+    int? ConsolidationId = null,
+    string? ConsolidationOwnerName = null,
+    string? ConsolidationPrimaryClientName = null,
+    bool IsConsolidationPrimaryOrder = false
 )
 {
     public int Id => DeliveryId;
@@ -532,7 +598,17 @@ public record ClientOrderView(
     /// <summary>Tipo de pedido: Delivery, PickUp o POS_Tienda.</summary>
     string? OrderType = null,
     /// <summary>Total de piezas considerando cantidades de cada partida.</summary>
-    int ItemsQuantity = 0
+    int ItemsQuantity = 0,
+    /// <summary>Cuentas publicadas por la tienda para transferencias y depósitos.</summary>
+    List<PublicPayoutAccountDto>? PaymentAccounts = null,
+    /// <summary>Avisos de pago reportados por la clienta desde el enlace público.</summary>
+    List<OrderPaymentReportDto>? PaymentReports = null,
+    /// <summary>Horario o ventana acordada para la entrega (ej. "entre 5 y 6 pm").</summary>
+    string? DeliveryTime = null,
+    /// <summary>Teléfono de la clienta para pre-llenar su cuenta en Mis Compras.</summary>
+    string? ClientPhone = null,
+    /// <summary>Slug público de la tienda (para enlaces y branding).</summary>
+    string? BusinessSlug = null
 );
 
 // ── OrderPayment ──
@@ -719,7 +795,9 @@ public record OrderStatsDto(
     int Total,
     int Pending,
     decimal PendingAmount,
-    decimal CollectedToday
+    decimal CollectedToday,
+    int InRoute = 0,
+    int UnpaidDelivered = 0
 );
 
 
@@ -748,7 +826,15 @@ public record SupplierDto(
     DateTime CreatedAt,
     decimal TotalInvested = 0m
 );
-public record UpdateClientRequest(string Name, string? Phone, string? Address, ClientTag Tag, string Type, string? DeliveryInstructions);
+public record UpdateClientRequest(
+    string Name,
+    string? Phone,
+    string? Address,
+    ClientTag Tag,
+    string Type,
+    string? DeliveryInstructions,
+    string? FacebookProfileUrl = null
+);
 
 public record CreateSupplierRequest
 {
@@ -908,8 +994,56 @@ public record UpdateOrderDetailsRequest(
     int? SalesPeriodId = null,
     string? DeliveryInstructions = null,
     string? AlternativeAddress = null,
-    DateTime? ScheduledDeliveryDate = null
+    DateTime? ScheduledDeliveryDate = null,
+    bool ClearScheduledDeliveryDate = false,
+    bool? IsOpenDate = null,
+    string? ClientFacebookProfileUrl = null
 );
+
+// ── Campanita (recordatorio privado por pedido) ──
+public record OrderReminderDto(
+    int Id,
+    int OrderId,
+    DateTime TargetAt,
+    int LeadMinutes,
+    DateTime RemindAt,
+    string? Note,
+    DateTime? SentAt
+);
+
+public record SaveOrderReminderRequest(
+    DateTime TargetAt,
+    int LeadMinutes,
+    string? Note = null
+);
+
+// ── Avisos de pago reportados por clienta ──
+public record OrderPaymentReportDto(
+    int Id,
+    int OrderId,
+    decimal Amount,
+    string Method,
+    string? Reference,
+    string? Notes,
+    string? ProofImageUrl,
+    string Status,
+    DateTime CreatedAt,
+    DateTime? ReviewedAt,
+    string? RejectionReason,
+    string? ClientName = null,
+    string? ClientPhone = null,
+    decimal? OrderTotal = null,
+    decimal? OrderBalanceDue = null
+);
+
+public record RejectPaymentReportRequest(string? Reason = null);
+
+// ── Declaración rápida de bolsas ──
+public record SetPackagesRequest(int? TotalPackages, bool Confirmed = true);
+
+// ── Tipo de cambio diario ──
+public record DailyExchangeRateDto(decimal ExchangeRate, DateTime? UpdatedAt);
+public record SetExchangeRateRequest(decimal ExchangeRate);
 
 // DTO para actualizar un producto individual
 public record UpdateOrderItemRequest(
@@ -1646,6 +1780,21 @@ public record PayoutAccountDto(
     bool IsDefault,
     DateTime CreatedAt,
     DateTime UpdatedAt);
+
+/// <summary>
+/// Datos que la tienda decidió compartir en un enlace de pedido o tanda.
+/// Solo se incluye en una vista pública autorizada por el token del recurso.
+/// </summary>
+public record PublicPayoutAccountDto(
+    int Id,
+    string Kind,
+    string KindLabel,
+    string HolderName,
+    string? BankName,
+    string? Alias,
+    string AccountNumber,
+    string? Notes,
+    bool IsDefault);
 
 public record CreatePayoutAccountRequest(
     string Kind,

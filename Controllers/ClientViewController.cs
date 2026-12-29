@@ -79,6 +79,7 @@ public class ClientViewController : ControllerBase
             .Include(o => o.Items)
             .Include(o => o.DeliveryRoute)
             .Include(o => o.Payments)
+            .Include(o => o.PaymentReports)
             .Include(o => o.Deliveries).ThenInclude(d => d.Evidences)
             .FirstOrDefaultAsync(o => o.AccessToken == accessToken);
 
@@ -92,10 +93,18 @@ public class ClientViewController : ControllerBase
         var business = await _db.Businesses
             .AsNoTracking()
             .Where(b => b.Id == order.BusinessId)
-            .Select(b => new { b.Name, b.LogoUrl, b.MercadoPagoPublicKey })
+            .Select(b => new { b.Name, b.Slug, b.LogoUrl, b.MercadoPagoPublicKey })
             .FirstOrDefaultAsync();
 
         var mercadoPagoPublicKey = business?.MercadoPagoPublicKey;
+
+        var payoutAccounts = await _db.PayoutAccounts
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(account => account.BusinessId == order.BusinessId && account.IsActive)
+            .OrderByDescending(account => account.IsDefault)
+            .ThenByDescending(account => account.UpdatedAt)
+            .ToListAsync();
 
         // Ubicación del repartidor
         DriverLocationDto? driverLocation = null;
@@ -251,7 +260,17 @@ public class ClientViewController : ControllerBase
             Rating: existingRating,
             OrderId: order.Id,
             OrderType: order.OrderType.ToString(),
-            ItemsQuantity: order.Items.Sum(i => i.Quantity)
+            ItemsQuantity: order.Items.Sum(i => i.Quantity),
+            PaymentAccounts: payoutAccounts.Select(PublicPayoutAccountMapper.ToDto).ToList(),
+            PaymentReports: (order.PaymentReports ?? new List<OrderPaymentReport>())
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new OrderPaymentReportDto(
+                    r.Id, r.OrderId, r.Amount, r.Method, r.Reference, r.Notes,
+                    r.ProofImageUrl, r.Status.ToString(), r.CreatedAt, r.ReviewedAt, r.RejectionReason))
+                .ToList(),
+            DeliveryTime: order.DeliveryTime,
+            ClientPhone: order.Client?.Phone,
+            BusinessSlug: business?.Slug
         ));
     }
 
@@ -664,6 +683,104 @@ public class ClientViewController : ControllerBase
         };
 
         return Ok(new CardPaymentResultDto(mpResult.Status, mpResult.StatusDetail, balanceDue, message, mpResult.Id));
+    }
+
+    /// <summary>POST /api/pedido/{token}/payment/report - La clienta avisa que realizó transferencia/depósito con comprobante opcional</summary>
+    [HttpPost("payment/report")]
+    [AllowAnonymous]
+    [EnableRateLimiting(SecurityRateLimitPolicies.PublicTokenWrite)]
+    [RequestSizeLimit(8_000_000)]
+    [Consumes("multipart/form-data")]
+    public async Task<ActionResult<OrderPaymentReportDto>> ReportPayment(
+        string accessToken,
+        [FromForm] string method,
+        [FromForm] decimal? amount,
+        [FromForm] string? reference,
+        [FromForm] string? notes,
+        [FromForm] IFormFile? file,
+        [FromServices] ICloudinaryService cloudinary)
+    {
+        var order = await _db.Orders
+            .Include(o => o.Payments)
+            .Include(o => o.Client)
+            .FirstOrDefaultAsync(o => o.AccessToken == accessToken);
+
+        if (order == null) return NotFound(new { message = "Pedido no encontrado." });
+        if (await IsLinkExpiredAsync(order)) return StatusCode(410, new { message = "Este enlace ha expirado." });
+        if (order.Status == Models.OrderStatus.Canceled || order.BalanceDue <= 0m)
+            return BadRequest(new { message = "Este pedido ya no tiene saldo pendiente por reportar." });
+
+        var reportedAmount = amount is > 0m
+            ? Math.Round(amount.Value, 2, MidpointRounding.AwayFromZero)
+            : Math.Round(order.BalanceDue, 2, MidpointRounding.AwayFromZero);
+        if (reportedAmount <= 0m)
+            return BadRequest(new { message = "Indica un monto válido." });
+
+        var cleanMethod = string.IsNullOrWhiteSpace(method) ? "Transferencia" : method.Trim();
+        if (cleanMethod.Length > 50) cleanMethod = cleanMethod[..50];
+
+        string? proofUrl = null;
+        if (file is { Length: > 0 })
+        {
+            if (file.Length > 8_000_000)
+                return BadRequest(new { message = "La imagen del comprobante no puede superar 8 MB." });
+
+            try
+            {
+                await using var stream = file.OpenReadStream();
+                proofUrl = await cloudinary.UploadAsync(stream, file.FileName, "order-payment-proofs");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[PaymentReport] Error subiendo comprobante del pedido {OrderId}", order.Id);
+                return StatusCode(500, new { message = "No se pudo guardar la foto del comprobante. Intenta de nuevo." });
+            }
+        }
+
+        var report = new OrderPaymentReport
+        {
+            BusinessId = order.BusinessId,
+            OrderId = order.Id,
+            Amount = reportedAmount,
+            Method = cleanMethod,
+            Reference = string.IsNullOrWhiteSpace(reference) ? null : reference.Trim()[..Math.Min(120, reference.Trim().Length)],
+            Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim()[..Math.Min(500, notes.Trim().Length)],
+            ProofImageUrl = proofUrl,
+            Status = PaymentReportStatus.Pending,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _db.OrderPaymentReports.Add(report);
+        await _db.SaveChangesAsync();
+
+        var clientName = order.Client?.Name ?? "Clienta";
+        await _hub.Clients.Group(SignalRGroupNames.Admins(order.BusinessId)).SendAsync("DeliveryUpdate", new
+        {
+            OrderId = order.Id,
+            Status = order.Status.ToString(),
+            ChangeType = "payment_report",
+            ClientName = clientName,
+            AmountPaid = reportedAmount
+        });
+
+        try
+        {
+            await _push.SendNotificationToBusinessOwnersAsync(
+                order.BusinessId,
+                $"💸 Pago reportado: ${reportedAmount:N2} ({clientName})",
+                $"Pedido #{DisplayNumber(order)} ({cleanMethod}). Revisa y confirma de recibido.",
+                url: $"/admin/orders?focusOrder={order.Id}",
+                tag: "payment-report");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No pude avisar a la vendedora del pago reportado en pedido {OrderId}.", order.Id);
+        }
+
+        return Ok(new OrderPaymentReportDto(
+            report.Id, report.OrderId, report.Amount, report.Method, report.Reference,
+            report.Notes, report.ProofImageUrl, report.Status.ToString(),
+            report.CreatedAt, report.ReviewedAt, report.RejectionReason));
     }
 
     /// <summary>

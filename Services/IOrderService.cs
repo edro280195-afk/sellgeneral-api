@@ -3,10 +3,17 @@ using EntregasApi.Models;
 namespace EntregasApi.Services;
 
 /// <summary>Resultado de <see cref="IOrderService.MergeOrdersAsync"/>. Error != null cuando Success es false.</summary>
-public record OrderMergeResult(bool Success, string? Error, Order? MergedOrder, int ItemsMoved)
+public record OrderMergeResult(
+    bool Success,
+    string? Error,
+    Order? MergedOrder,
+    int ItemsMoved,
+    bool ClientMerged = false,
+    string? SavedAlias = null)
 {
     public static OrderMergeResult Fail(string error) => new(false, error, null, 0);
-    public static OrderMergeResult Ok(Order mergedOrder, int itemsMoved) => new(true, null, mergedOrder, itemsMoved);
+    public static OrderMergeResult Ok(Order mergedOrder, int itemsMoved, bool clientMerged = false, string? savedAlias = null) =>
+        new(true, null, mergedOrder, itemsMoved, clientMerged, savedAlias);
 }
 
 public interface IOrderService
@@ -35,14 +42,21 @@ public interface IOrderService
 
     /// <summary>
     /// Fusiona <paramref name="sourceOrderId"/> DENTRO de <paramref name="targetOrderId"/>: mueve
-    /// todos sus artículos y pagos, recalcula totales del destino, y deja el pedido de origen como
-    /// cascarón Cancelado (nunca se borra) apuntando a <see cref="Order.MergedIntoOrderId"/>.
-    /// Funciona tanto si ambos pedidos son de la misma clienta (duplicados) como de clientas
-    /// distintas (ej. "agrega lo de mi hija a mi bolsa") — en ese segundo caso, cada artículo
-    /// movido queda etiquetado con su clienta original vía <see cref="OrderItem.OriginalClientName"/>
-    /// para que no se pierda de quién era, aunque viajen juntos en una sola entrega/bolsa.
-    /// No hace nada si alguno de los dos pedidos ya está entregado, cancelado, en ruta, o ya
-    /// fue fusionado antes — en esos casos regresa Success=false con un mensaje explicativo.
+    /// todos sus artículos, pagos y avisos de pago, recalcula totales del destino, y deja el pedido
+    /// de origen como cascarón Cancelado (nunca se borra) apuntando a <see cref="Order.MergedIntoOrderId"/>.
+    ///
+    /// Soporta los 3 casos de negocio:
+    /// 1. Dos pedidos de la MISMA clienta.
+    /// 2. Dos pedidos de 2 clientas distintas que solo comparten pedido (mergeClients = false):
+    ///    cada artículo movido conserva <see cref="OrderItem.OriginalClientName"/>.
+    /// 3. Dos pedidos de 2 fichas de Client que son la MISMA persona (ej. cambió su nombre en Facebook,
+    ///    mergeClients = true): además fusiona la ficha de clienta de origen dentro de la destino,
+    ///    reasigna sus demás pedidos/puntos/alias/notificaciones, y guarda el otro nombre como alias
+    ///    (permitiendo conservar el nombre más reciente si useSourceClientName = true).
     /// </summary>
-    Task<OrderMergeResult> MergeOrdersAsync(int targetOrderId, int sourceOrderId);
+    Task<OrderMergeResult> MergeOrdersAsync(
+        int targetOrderId,
+        int sourceOrderId,
+        bool mergeClients = false,
+        bool useSourceClientName = false);
 }

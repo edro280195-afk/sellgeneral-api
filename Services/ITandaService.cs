@@ -19,7 +19,8 @@ public interface ITandaService
     
     // Catalogo de productos
     Task<List<TandaProductDto>> GetProductsAsync();
-    Task<TandaProductDto> CreateProductAsync(string name, decimal basePrice);
+    Task<TandaProductDto> CreateProductAsync(string name, decimal basePrice, decimal? cashPrice = null);
+    Task<TandaProductDto> UpdateProductPriceAsync(Guid productId, decimal? cashPrice, decimal? basePrice = null);
 
     // Consultas de Tandas
     Task<List<TandaDto>> GetTandasAsync();

@@ -155,15 +155,21 @@ public class PushNotificationService : IPushNotificationService
                 BuildFcmData(NotificationAudience.Buyer, tag, client.BusinessId, url, accountId));
         }
 
-        // 3. Web Push (enlace público del pedido): solo las suscripciones de ESTA
-        //    clienta en ESTE negocio, sin depender del "negocio activo" de la petición.
+        // 3. Web Push (enlace público del pedido + PWA instalada de compradora):
+        //    enviamos a las suscripciones de ESTA clienta en ESTE negocio y, si tiene cuenta
+        //    enlazada, también a sus suscripciones globales "buyer" (deduplicadas por endpoint).
         var subscriptions = await _db.PushSubscriptions.IgnoreQueryFilters()
-            .Where(s => s.BusinessId == client.BusinessId
-                        && s.Role == "client"
-                        && s.ClientId == client.Id)
+            .Where(s =>
+                (s.BusinessId == client.BusinessId && s.Role == "client" && s.ClientId == client.Id)
+                || (client.AccountId != null && s.Role == "buyer" && s.AccountId == client.AccountId))
             .ToListAsync();
 
-        await SendToSubscriptionsAsync(subscriptions, title, message, url, tag);
+        var uniqueSubscriptions = subscriptions
+            .GroupBy(s => s.Endpoint, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .ToList();
+
+        await SendToSubscriptionsAsync(uniqueSubscriptions, title, message, url, tag);
     }
 
     public async Task SendNotificationToDriverAsync(string routeToken, string title, string message, string? url = null, string? tag = null)

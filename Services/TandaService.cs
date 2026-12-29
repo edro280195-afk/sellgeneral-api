@@ -22,7 +22,7 @@ public class TandaService : ITandaService
         _configuration = configuration;
     }
 
-    private string FrontendUrl => PublicLinkUrlResolver.Resolve(_currentBusiness?.Current, _configuration);
+    private string FrontendUrl => PublicLinkUrlResolver.ResolveTenantBaseUrl(_currentBusiness?.Current, _configuration);
 
     public async Task<TandaDto> CreateTandaAsync(CreateTandaDto dto)
     {
@@ -360,13 +360,14 @@ public class TandaService : ITandaService
         return products.Select(MapToProductDto).ToList();
     }
 
-    public async Task<TandaProductDto> CreateProductAsync(string name, decimal basePrice)
+    public async Task<TandaProductDto> CreateProductAsync(string name, decimal basePrice, decimal? cashPrice = null)
     {
         var product = new TandaProduct
         {
             Id = Guid.NewGuid(),
             Name = name,
             BasePrice = basePrice,
+            CashPrice = cashPrice,
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };
@@ -374,6 +375,21 @@ public class TandaService : ITandaService
         _db.TandaProducts.Add(product);
         await _db.SaveChangesAsync();
 
+        return MapToProductDto(product);
+    }
+
+    public async Task<TandaProductDto> UpdateProductPriceAsync(Guid productId, decimal? cashPrice, decimal? basePrice = null)
+    {
+        var product = await _db.TandaProducts.FirstOrDefaultAsync(p => p.Id == productId);
+        if (product == null)
+            throw new Exception("Artículo no encontrado en el catálogo de tandas.");
+
+        if (cashPrice.HasValue && cashPrice.Value >= 0)
+            product.CashPrice = cashPrice.Value;
+        if (basePrice.HasValue && basePrice.Value >= 0)
+            product.BasePrice = basePrice.Value;
+
+        await _db.SaveChangesAsync();
         return MapToProductDto(product);
     }
 
@@ -423,6 +439,14 @@ public class TandaService : ITandaService
             .Select(b => b.MercadoPagoPublicKey)
             .FirstOrDefaultAsync();
 
+        var payoutAccounts = await _db.PayoutAccounts
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(account => account.BusinessId == tanda.BusinessId && account.IsActive)
+            .OrderByDescending(account => account.IsDefault)
+            .ThenByDescending(account => account.UpdatedAt)
+            .ToListAsync();
+
         return new TandaViewDto
         {
             Id = tanda.Id,
@@ -433,6 +457,7 @@ public class TandaService : ITandaService
             StartDate = tanda.StartDate,
             CurrentWeek = currentWeek,
             MercadoPagoPublicKey = mercadoPagoPublicKey,
+            PaymentAccounts = payoutAccounts.Select(PublicPayoutAccountMapper.ToDto).ToList(),
             Participants = tanda.Participants.Select(p => new TandaParticipantViewDto
             {
                 Id = p.Id,
@@ -535,6 +560,7 @@ public class TandaService : ITandaService
         Id = pr.Id,
         Name = pr.Name,
         BasePrice = pr.BasePrice,
+        CashPrice = pr.CashPrice,
         IsActive = pr.IsActive,
         CreatedAt = pr.CreatedAt
     };

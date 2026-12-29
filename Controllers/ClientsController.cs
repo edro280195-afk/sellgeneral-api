@@ -17,7 +17,8 @@ public record UpdateClientRequest(
     string? DeliveryInstructions = null,
     double? Latitude = null,
     double? Longitude = null,
-    bool ClearCoordinates = false
+    bool ClearCoordinates = false,
+    string? FacebookProfileUrl = null
 );
 
 public record CreateClientRequest(
@@ -151,6 +152,7 @@ public class ClientsController : ControllerBase
             {
                 c.Latitude = r.Latitude;
                 c.Longitude = r.Longitude;
+                await SyncPrimaryConsolidationCoordinatesAsync(c.Id, c.Address, r.Latitude, r.Longitude);
                 results.Add(new BulkGeocodeResultDto(c.Id, true, r.Latitude, r.Longitude, r.FormattedAddress, null));
             }
             else
@@ -197,6 +199,7 @@ public class ClientsController : ControllerBase
     {
         var c = await _db.Clients.FindAsync(id);
         if (c == null) return NotFound();
+        var addressBeforeUpdate = c.Address;
         c.Latitude = req.Latitude;
         c.Longitude = req.Longitude;
         var normalizedAddress = ClientDataPolicy.NormalizeOptionalAddress(req.Address);
@@ -211,6 +214,11 @@ public class ClientsController : ControllerBase
                 ? null
                 : req.DeliveryInstructions.Trim();
         }
+        await SyncPrimaryConsolidationCoordinatesAsync(
+            c.Id,
+            normalizedAddress ?? addressBeforeUpdate,
+            req.Latitude,
+            req.Longitude);
         await _db.SaveChangesAsync();
         return NoContent();
     }
@@ -232,6 +240,7 @@ public class ClientsController : ControllerBase
                     .Sum(o => o.Total),
                     c.Type,
                     c.DeliveryInstructions,
+                    c.FacebookProfileUrl,
                     c.Latitude,
                     c.Longitude,
                     Aliases = c.Aliases
@@ -255,7 +264,8 @@ public class ClientsController : ControllerBase
             c.DeliveryInstructions,
             Latitude: c.Latitude,
             Longitude: c.Longitude,
-            Aliases: c.Aliases
+            Aliases: c.Aliases,
+            FacebookProfileUrl: c.FacebookProfileUrl
         )).ToList();
 
         return Ok(clients);
@@ -278,6 +288,7 @@ public class ClientsController : ControllerBase
                     .Sum(o => o.Total),
                 c.Type,
                 c.DeliveryInstructions,
+                c.FacebookProfileUrl,
                 c.Latitude,
                 c.Longitude,
                 Aliases = c.Aliases
@@ -302,7 +313,8 @@ public class ClientsController : ControllerBase
             c.DeliveryInstructions,
             Latitude: c.Latitude,
             Longitude: c.Longitude,
-            Aliases: c.Aliases));
+            Aliases: c.Aliases,
+            FacebookProfileUrl: c.FacebookProfileUrl));
     }
 
     [HttpPut("{id:int}")]
@@ -334,6 +346,11 @@ public class ClientsController : ControllerBase
         {
             client.Latitude = req.Latitude;
             client.Longitude = req.Longitude;
+            await SyncPrimaryConsolidationCoordinatesAsync(
+                client.Id,
+                client.Address,
+                req.Latitude,
+                req.Longitude);
         }
         else if (req.ClearCoordinates)
         {
@@ -342,6 +359,12 @@ public class ClientsController : ControllerBase
         }
         client.Type = req.Type;
         if (!string.IsNullOrWhiteSpace(req.DeliveryInstructions)) client.DeliveryInstructions = req.DeliveryInstructions;
+        if (req.FacebookProfileUrl != null)
+        {
+            client.FacebookProfileUrl = string.IsNullOrWhiteSpace(req.FacebookProfileUrl)
+                ? null
+                : req.FacebookProfileUrl.Trim();
+        }
 
         if (Enum.TryParse<ClientTag>(req.Tag, true, out var newTag))
         {
@@ -356,6 +379,27 @@ public class ClientsController : ControllerBase
 
         await _db.SaveChangesAsync();
         return NoContent();
+    }
+
+    private async Task SyncPrimaryConsolidationCoordinatesAsync(
+        int clientId,
+        string? address,
+        double? latitude,
+        double? longitude)
+    {
+        if (string.IsNullOrWhiteSpace(address) || !latitude.HasValue || !longitude.HasValue)
+            return;
+
+        var matchingConsolidations = await _db.OrderConsolidations
+            .Where(consolidation => consolidation.PrimaryClientId == clientId
+                && consolidation.PrimaryAddressSnapshot == address)
+            .ToListAsync();
+
+        foreach (var consolidation in matchingConsolidations)
+        {
+            consolidation.PrimaryLatitude = latitude;
+            consolidation.PrimaryLongitude = longitude;
+        }
     }
 
     [HttpDelete("{id:int}")]

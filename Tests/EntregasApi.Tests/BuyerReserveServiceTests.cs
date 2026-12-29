@@ -358,7 +358,8 @@ internal class OrderService : IOrderService
 
     public Task SyncOrderExpirationsAsync(int clientId) => Task.CompletedTask;
 
-    public Task<OrderMergeResult> MergeOrdersAsync(int targetOrderId, int sourceOrderId)
+    public Task<OrderMergeResult> MergeOrdersAsync(
+        int targetOrderId, int sourceOrderId, bool mergeClients = false, bool useSourceClientName = false)
         => Task.FromResult(OrderMergeResult.Fail("No implementado en este stub de pruebas."));
 }
 

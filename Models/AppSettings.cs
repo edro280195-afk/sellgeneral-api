@@ -13,4 +13,10 @@ public class AppSettings : ITenantOwned
 
     /// <summary>Horas de vigencia del enlace de la clienta</summary>
     public int LinkExpirationHours { get; set; } = 72;
+
+    /// <summary>Tipo de cambio diario MXN por 1 USD para cobros y cortes del repartidor</summary>
+    public decimal DailyExchangeRate { get; set; } = 18m;
+
+    /// <summary>Última actualización del tipo de cambio diario (UTC)</summary>
+    public DateTime? ExchangeRateUpdatedAt { get; set; }
 }

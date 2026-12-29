@@ -56,6 +56,19 @@ public static class ClientDataPolicy
             preserved.Add("instrucciones");
         }
 
+        if (string.IsNullOrWhiteSpace(target.FacebookProfileUrl)
+            && !string.IsNullOrWhiteSpace(source.FacebookProfileUrl))
+        {
+            target.FacebookProfileUrl = source.FacebookProfileUrl.Trim();
+            preserved.Add("facebook");
+        }
+
+        if (!target.AccountId.HasValue && source.AccountId.HasValue)
+        {
+            target.AccountId = source.AccountId;
+            preserved.Add("cuenta");
+        }
+
 
         return preserved;
     }

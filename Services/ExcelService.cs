@@ -314,7 +314,16 @@ public class ExcelService : IExcelService
             OrderNumber: order.OrderNumber > 0 ? order.OrderNumber : order.Id,
             MergedIntoOrderNumber: order.MergedIntoOrder?.OrderNumber > 0
                 ? order.MergedIntoOrder.OrderNumber
-                : order.MergedIntoOrderId
+                : order.MergedIntoOrderId,
+            OrderConsolidationId: order.OrderConsolidationId,
+            ConsolidationOwnerClientId: order.ConsolidationOwnerClientId,
+            ConsolidationOwnerNameSnapshot: order.ConsolidationOwnerNameSnapshot,
+            PackagesConfirmed: order.PackagesConfirmed,
+            IsOpenDate: order.IsOpenDate,
+            DeliveryTime: order.DeliveryTime,
+            DeliveredWithoutPayment: order.DeliveredWithoutPayment,
+            UnpaidDeliveryReason: order.UnpaidDeliveryReason,
+            ClientFacebookProfileUrl: client?.FacebookProfileUrl
         );
     }
 }

@@ -25,7 +25,7 @@ public class PushSubscriptionModel : ITenantOwned
     public string Auth { get; set; } = string.Empty;
 
     /// <summary>
-    /// Rol del suscriptor: "client", "driver", "admin"
+    /// Rol del suscriptor: "client", "buyer", "driver", "admin"
     /// </summary>
     [Required]
     [MaxLength(20)]
@@ -35,6 +35,11 @@ public class PushSubscriptionModel : ITenantOwned
     /// ID de la clienta (solo cuando Role = "client")
     /// </summary>
     public int? ClientId { get; set; }
+
+    /// <summary>
+    /// ID de la cuenta global de compradora (solo cuando Role = "buyer", recibe avisos de todas sus tiendas).
+    /// </summary>
+    public int? AccountId { get; set; }
 
     /// <summary>
     /// Token de ruta del chofer (solo cuando Role = "driver")

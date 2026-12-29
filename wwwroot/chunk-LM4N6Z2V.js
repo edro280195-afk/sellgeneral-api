@@ -1,0 +1,1 @@
+function r(n){return`${n} bolsa${n===1?"":"s"}`}function t(n,a){if(!n?.packagesConfirmed)return 0;let e=n.totalPackages??n.packageCount??0;return Math.max(0,e-a)}function u(n,a){if(n===null)return null;let e=a??0;return e>n?`ya ten\xEDa ${r(e)} con QR; se respetaron`:n===0?"va sin bolsas":`\u{1F6CD}\uFE0F ${r(e)} con QR listas para imprimir`}export{r as a,t as b,u as c};

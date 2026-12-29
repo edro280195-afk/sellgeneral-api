@@ -25,7 +25,7 @@ namespace EntregasApi.Controllers
         }
 
         // Dominio público del negocio activo (antes el fijo App:FrontendUrl).
-        private string _frontendUrl => PublicLinkUrlResolver.Resolve(_currentBusiness.Current, _config);
+        private string _frontendUrl => PublicLinkUrlResolver.ResolveTenantBaseUrl(_currentBusiness.Current, _config);
 
         /// <summary>GET /api/loyalty/{clientId} - Resumen de puntos y nivel</summary>
         [HttpGet("{clientId}")]

@@ -60,7 +60,7 @@ public class RoutesController : ControllerBase
     private async Task<string> FrontendUrlAsync()
     {
         var business = await _currentBusiness.GetAsync();
-        return PublicLinkUrlResolver.Resolve(business, _config);
+        return PublicLinkUrlResolver.ResolveTenantBaseUrl(business, _config);
     }
 
     /// <summary>Depot/centro de ruta del negocio activo (antes el fijo Cami:RouteCenter).</summary>
@@ -119,9 +119,7 @@ public class RoutesController : ControllerBase
         }
 
         // Resolver coordenadas: stops para el optimizer
-        var allStops = new List<RouteStop>();
-        foreach (var o in orders)
-            allStops.Add(new RouteStop($"order:{o.Id}", o.Client?.Latitude, o.Client?.Longitude));
+        var allStops = BuildOrderRouteStops(orders);
         foreach (var p in tandas)
             allStops.Add(new RouteStop($"tanda:{p.Id}", p.Client?.Latitude, p.Client?.Longitude));
 
@@ -134,7 +132,8 @@ public class RoutesController : ControllerBase
             // legado (pedidos y después tandas) sin romper compatibilidad.
             var preferredOrder = req.OrderedStopIds is { Count: > 0 }
                 ? req.OrderedStopIds
-                : distinctOrderIds.Select(i => $"order:{i}")
+                : orders.Where(order => distinctOrderIds.Contains(order.Id))
+                    .Select(StopIdForOrder)
                     .Concat(distinctTandaIds.Select(g => $"tanda:{g}"));
             orderedIds = RouteStopOrderResolver.Resolve(allStops, preferredOrder);
         }
@@ -165,7 +164,18 @@ public class RoutesController : ControllerBase
 
             foreach (var stopId in orderedIds)
             {
-                if (stopId.StartsWith("order:"))
+                if (stopId.StartsWith("bag:"))
+                {
+                    var consolidationId = int.Parse(stopId.Substring(4));
+                    var members = orders.Where(order => order.OrderConsolidationId == consolidationId).ToList();
+                    if (members.Count == 0) continue;
+
+                    foreach (var order in members)
+                        _db.Deliveries.Add(DeliveryRetryPolicy.CreateForRoute(order, route, sortOrder));
+
+                    sortOrder++;
+                }
+                else if (stopId.StartsWith("order:"))
                 {
                     var orderId = int.Parse(stopId.Substring(6));
                     var order = orders.FirstOrDefault(o => o.Id == orderId);
@@ -228,11 +238,9 @@ public class RoutesController : ControllerBase
         if (orderIds.Count == 0 && tandaIds.Count == 0)
             return Ok(new PreviewRouteResponse(new List<PreviewStopDto>(), 0, 0, "empty", new List<SkippedStopDto>(), 0));
 
-        var (orders, tandas, skipped) = await ValidateAndPartitionAsync(orderIds, tandaIds);
+        var (orders, tandas, skipped) = await ValidateAndPartitionAsync(orderIds, tandaIds, req.RouteId);
 
-        var allStops = new List<RouteStop>();
-        foreach (var o in orders)
-            allStops.Add(new RouteStop($"order:{o.Id}", o.Client?.Latitude, o.Client?.Longitude));
+        var allStops = BuildOrderRouteStops(orders);
         foreach (var p in tandas)
             allStops.Add(new RouteStop($"tanda:{p.Id}", p.Client?.Latitude, p.Client?.Longitude));
 
@@ -246,7 +254,42 @@ public class RoutesController : ControllerBase
         int idx = 1;
         foreach (var stopId in optimized.OrderedStopIds)
         {
-            if (stopId.StartsWith("order:"))
+            if (stopId.StartsWith("bag:"))
+            {
+                var consolidationId = int.Parse(stopId.Substring(4));
+                var members = orders.Where(order => order.OrderConsolidationId == consolidationId).ToList();
+                var consolidation = members.FirstOrDefault()?.OrderConsolidation;
+                if (members.Count == 0 || consolidation == null) continue;
+
+                var primaryOrder = members.FirstOrDefault(order => order.Id == consolidation.PrimaryOrderId) ?? members[0];
+                var owners = members
+                    .GroupBy(order => order.ConsolidationOwnerClientId ?? order.ClientId)
+                    .Select(group => new ConsolidationOwnerSummaryDto(
+                        group.Key,
+                        group.First().ConsolidationOwnerNameSnapshot ?? group.First().Client?.Name ?? "Clienta",
+                        group.Select(order => order.Id).ToList(),
+                        group.Sum(order => order.Total),
+                        group.Sum(order => order.BalanceDue)))
+                    .ToList();
+
+                stopsDto.Add(new PreviewStopDto(
+                    Kind: "Order",
+                    OrderId: primaryOrder.Id,
+                    TandaParticipantId: null,
+                    SortOrder: idx++,
+                    ClientName: consolidation.PrimaryClientNameSnapshot,
+                    ClientAddress: consolidation.PrimaryAddressSnapshot,
+                    Latitude: consolidation.PrimaryLatitude,
+                    Longitude: consolidation.PrimaryLongitude,
+                    Total: members.Sum(order => order.Total),
+                    HasCoords: consolidation.PrimaryLatitude.HasValue && consolidation.PrimaryLongitude.HasValue,
+                    TandaName: null,
+                    TandaWeek: null,
+                    ConsolidationId: consolidation.Id,
+                    ConsolidationOrderIds: members.Select(order => order.Id).ToList(),
+                    ConsolidationOwners: owners));
+            }
+            else if (stopId.StartsWith("order:"))
             {
                 var orderId = int.Parse(stopId.Substring(6));
                 var o = orders.FirstOrDefault(x => x.Id == orderId);
@@ -315,14 +358,40 @@ public class RoutesController : ControllerBase
     /// y los rechazados (devueltos con razón específica).
     /// </summary>
     private async Task<(List<Order> orders, List<TandaParticipant> tandas, List<SkippedStopDto> skipped)>
-        ValidateAndPartitionAsync(List<int> orderIds, List<Guid> tandaIds)
+        ValidateAndPartitionAsync(List<int> orderIds, List<Guid> tandaIds, int? currentRouteId = null)
     {
         var skipped = new List<SkippedStopDto>();
 
-        var ordersInDb = orderIds.Count > 0
+        var selectedOrders = orderIds.Count > 0
+            ? await _db.Orders
+                .Where(order => orderIds.Contains(order.Id))
+                .ToListAsync()
+            : new List<Order>();
+        var consolidationIds = selectedOrders
+            .Where(order => order.OrderConsolidationId.HasValue)
+            .Select(order => order.OrderConsolidationId!.Value)
+            .Distinct()
+            .ToList();
+        var memberIds = consolidationIds.Count > 0
+            ? await _db.Orders
+                .Where(order => order.OrderConsolidationId.HasValue
+                    && consolidationIds.Contains(order.OrderConsolidationId.Value)
+                    && (currentRouteId == null
+                        || (order.DeliveryRouteId == currentRouteId
+                            && order.Status != Models.OrderStatus.Delivered
+                            && order.Status != Models.OrderStatus.NotDelivered
+                            && order.Status != Models.OrderStatus.Canceled)))
+                .Select(order => order.Id)
+                .ToListAsync()
+            : new List<int>();
+        var expandedOrderIds = orderIds.Concat(memberIds).Distinct().ToList();
+
+        var ordersInDb = expandedOrderIds.Count > 0
             ? await _db.Orders
                 .Include(o => o.Client)
-                .Where(o => orderIds.Contains(o.Id))
+                .Include(o => o.Packages)
+                .Include(o => o.OrderConsolidation)
+                .Where(o => expandedOrderIds.Contains(o.Id))
                 .ToListAsync()
             : new List<Order>();
 
@@ -331,19 +400,42 @@ public class RoutesController : ControllerBase
             skipped.Add(new SkippedStopDto("Order", id.ToString(), $"Pedido #{id}", "No existe"));
 
         var validOrders = new List<Order>();
+        var orderReasons = new Dictionary<int, string>();
         foreach (var o in ordersInDb)
         {
             string? reason = null;
             if (o.Status == Models.OrderStatus.Canceled) reason = "Cancelado";
             else if (o.Status == Models.OrderStatus.Delivered) reason = "Ya entregado";
-            else if (o.DeliveryRouteId != null) reason = "Ya en otra ruta";
-            else if (o.OrderType == OrderType.PickUp) reason = "Es pickup, no delivery";
+            else if (o.DeliveryRouteId != null && o.DeliveryRouteId != currentRouteId) reason = "Ya en otra ruta";
+            else if (o.OrderType != OrderType.Delivery) reason = "No es entrega a domicilio";
+            else if (o.MergedIntoOrderId != null) reason = "Pedido fusionado con otro";
+            else if (o.Packages.Any(package => package.Status == PackageTrackingStatus.Loaded)) reason = "Sus bolsas siguen cargadas en una ruta anterior";
 
             if (reason != null)
-                skipped.Add(new SkippedStopDto("Order", o.Id.ToString(), o.Client?.Name ?? $"#{o.Id}", reason));
-            else
-                validOrders.Add(o);
+                orderReasons[o.Id] = reason;
         }
+
+        // Una bolsa física entra completa o queda fuera si alguno de sus pedidos está bloqueado.
+        foreach (var group in ordersInDb.Where(order => order.OrderConsolidationId.HasValue)
+            .GroupBy(order => order.OrderConsolidationId!.Value))
+        {
+            var blockedMember = group.FirstOrDefault(order => orderReasons.ContainsKey(order.Id));
+            if (blockedMember is null) continue;
+
+            var blockedReason = orderReasons[blockedMember.Id];
+            var groupReason = $"La bolsa #{group.Key} debe viajar completa; el pedido de {blockedMember.ConsolidationOwnerNameSnapshot ?? blockedMember.Client?.Name ?? $"#{blockedMember.Id}"} no puede agregarse ({blockedReason})";
+            foreach (var member in group)
+                orderReasons.TryAdd(member.Id, groupReason);
+        }
+
+        foreach (var order in ordersInDb.Where(order => orderReasons.ContainsKey(order.Id)))
+            skipped.Add(new SkippedStopDto(
+                "Order",
+                order.Id.ToString(),
+                order.ConsolidationOwnerNameSnapshot ?? order.Client?.Name ?? $"#{order.Id}",
+                orderReasons[order.Id]));
+
+        validOrders = ordersInDb.Where(order => !orderReasons.ContainsKey(order.Id)).ToList();
 
         var tandasInDb = tandaIds.Count > 0
             ? await _db.TandaParticipants
@@ -382,6 +474,32 @@ public class RoutesController : ControllerBase
         return (validOrders, validTandas, skipped);
     }
 
+    private static List<RouteStop> BuildOrderRouteStops(IEnumerable<Order> orders)
+    {
+        var orderList = orders.ToList();
+        var stops = orderList
+            .Where(order => !order.OrderConsolidationId.HasValue)
+            .Select(order => new RouteStop($"order:{order.Id}", order.Client?.Latitude, order.Client?.Longitude))
+            .ToList();
+
+        foreach (var group in orderList.Where(order => order.OrderConsolidationId.HasValue)
+            .GroupBy(order => order.OrderConsolidationId!.Value))
+        {
+            var members = group.ToList();
+            var consolidation = members[0].OrderConsolidation;
+            stops.Add(new RouteStop(
+                $"bag:{group.Key}",
+                consolidation?.PrimaryLatitude,
+                consolidation?.PrimaryLongitude));
+        }
+
+        return stops;
+    }
+
+    private static string StopIdForOrder(Order order) => order.OrderConsolidationId.HasValue
+        ? $"bag:{order.OrderConsolidationId.Value}"
+        : $"order:{order.Id}";
+
     /// <summary>POST /api/routes/ai-select - Gemini elige rutas por voz</summary>
     [HttpPost("ai-select")]
     public async Task<ActionResult<AiRouteSelectionResponse>> AiSelectRoute([FromBody] AiRouteSelectionRequest request)
@@ -418,6 +536,7 @@ public class RoutesController : ControllerBase
     {
         // 1. Traer las últimas 50 rutas con sus relaciones principales en una sola consulta
         var routes = await _db.DeliveryRoutes
+            .Include(r => r.Deliveries).ThenInclude(d => d.Order).ThenInclude(o => o!.OrderConsolidation)
             .Include(r => r.Deliveries).ThenInclude(d => d.Order).ThenInclude(o => o!.Client)
             .Include(r => r.Deliveries).ThenInclude(d => d.Order).ThenInclude(o => o!.Payments)
             .Include(r => r.Deliveries).ThenInclude(d => d.Order).ThenInclude(o => o!.Items)
@@ -527,10 +646,10 @@ public class RoutesController : ControllerBase
             DeliveryId: d.Id,
             OrderId: d.OrderId,
             SortOrder: d.SortOrder,
-            ClientName: order.Client.Name,
-            ClientAddress: order.Client.Address,
-            Latitude: order.Client.Latitude,
-            Longitude: order.Client.Longitude,
+            ClientName: order.ConsolidationOwnerNameSnapshot ?? order.Client.Name,
+            ClientAddress: order.OrderConsolidation?.PrimaryAddressSnapshot ?? ClientDataPolicy.ResolveDeliveryAddress(order.Client.Address, order.AlternativeAddress),
+            Latitude: order.OrderConsolidation is null ? order.Client.Latitude : order.OrderConsolidation.PrimaryLatitude,
+            Longitude: order.OrderConsolidation is null ? order.Client.Longitude : order.OrderConsolidation.PrimaryLongitude,
             Status: d.Status.ToString(),
             Total: order.Total,
             DeliveredAt: d.DeliveredAt,
@@ -545,13 +664,19 @@ public class RoutesController : ControllerBase
                 .Select(i => new OrderItemDto(i.Id, i.ProductName, i.Quantity, i.UnitPrice, i.LineTotal)).ToList(),
             AmountPaid: order.AmountPaid,
             BalanceDue: order.BalanceDue,
-            DeliveryInstructions: order.Client.DeliveryInstructions,
+            DeliveryInstructions: order.OrderConsolidation is null
+                ? order.DeliveryInstructions ?? order.Client.DeliveryInstructions
+                : order.OrderConsolidation.DeliveryInstructionsSnapshot,
             ArrivedAt: d.ArrivedAt,
             Packages: order.Packages.Select(p => new OrderPackageDto(p.Id, p.PackageNumber, p.QrCodeValue, p.Status.ToString(), p.CreatedAt, p.LoadedAt, p.DeliveredAt, p.ReturnedAt)).ToList(),
-            AlternativeAddress: order.AlternativeAddress,
+            AlternativeAddress: order.OrderConsolidation is null ? order.AlternativeAddress : null,
             ClientTag: order.Client.Tag.ToString(),
             ClientType: order.Client.Type,
-            Kind: "Order"
+            Kind: "Order",
+            ConsolidationId: order.OrderConsolidationId,
+            ConsolidationOwnerName: order.ConsolidationOwnerNameSnapshot ?? order.Client.Name,
+            ConsolidationPrimaryClientName: order.OrderConsolidation?.PrimaryClientNameSnapshot,
+            IsConsolidationPrimaryOrder: order.OrderConsolidation?.PrimaryOrderId == order.Id
         );
     }
 
@@ -570,6 +695,7 @@ public class RoutesController : ControllerBase
         CancellationToken cancellationToken)
     {
         var deliveries = await _db.Deliveries
+            .Include(d => d.Order).ThenInclude(o => o!.OrderConsolidation)
             .Include(d => d.Order).ThenInclude(o => o!.Client)
             .Include(d => d.TandaParticipant).ThenInclude(p => p!.Client)
             .Where(d => d.DeliveryRouteId == id)
@@ -580,15 +706,21 @@ public class RoutesController : ControllerBase
 
         var depot = await DepotCenterAsync();
         var stops = deliveries
-            .Select(d =>
+            .GroupBy(StopIdFor)
+            .Select(group =>
             {
-                var client = d.Kind == DeliveryKind.Tanda
-                    ? d.TandaParticipant?.Client
-                    : d.Order?.Client;
+                var delivery = group.First();
+                var consolidation = delivery.Order?.OrderConsolidation;
+                var primaryOrder = consolidation is null
+                    ? delivery.Order
+                    : group.Select(item => item.Order).FirstOrDefault(order => order?.Id == consolidation.PrimaryOrderId);
+                var client = delivery.Kind == DeliveryKind.Tanda
+                    ? delivery.TandaParticipant?.Client
+                    : primaryOrder?.Client;
                 return new RouteStop(
-                    StopIdFor(d),
-                    client?.Latitude,
-                    client?.Longitude);
+                    group.Key,
+                    consolidation is null ? client?.Latitude : consolidation.PrimaryLatitude,
+                    consolidation is null ? client?.Longitude : consolidation.PrimaryLongitude);
             })
             .ToList();
 
@@ -730,15 +862,17 @@ public class RoutesController : ControllerBase
     {
         var route = await _db.DeliveryRoutes
             .Include(r => r.Deliveries)
+                .ThenInclude(delivery => delivery.Order)
+                    .ThenInclude(order => order!.OrderConsolidation)
             .FirstOrDefaultAsync(r => r.Id == id);
 
         if (route == null) return NotFound("Ruta no encontrada");
 
+        var normalizedDeliveries = KeepConsolidatedDeliveriesTogether(route.Deliveries, deliveryIdsInOrder);
         int newOrder = 1;
-        foreach (var deliveryId in deliveryIdsInOrder)
+        foreach (var delivery in normalizedDeliveries)
         {
-            var delivery = route.Deliveries.FirstOrDefault(d => d.Id == deliveryId);
-            if (delivery != null) delivery.SortOrder = newOrder++;
+            delivery.SortOrder = newOrder++;
         }
 
         await _db.SaveChangesAsync();
@@ -761,39 +895,64 @@ public class RoutesController : ControllerBase
         if (route.Status != RouteStatus.Pending && route.Status != RouteStatus.Active)
             return Conflict(new { message = "Solo puedes agregar paradas a una ruta pendiente o en camino." });
 
-        var order = await _db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+        var order = await _db.Orders
+            .Include(candidate => candidate.Client)
+            .Include(candidate => candidate.Packages)
+            .Include(candidate => candidate.OrderConsolidation)
+            .FirstOrDefaultAsync(candidate => candidate.Id == orderId);
         if (order == null) return NotFound("Orden no encontrada");
         if (order.Status != Models.OrderStatus.Pending && order.Status != Models.OrderStatus.Confirmed && order.Status != Models.OrderStatus.Postponed)
             return Conflict(new { message = "El pedido ya no está disponible para agregarlo a una ruta." });
 
         if (order.DeliveryRouteId != null) return BadRequest("La orden ya tiene una ruta asignada.");
 
-        if (!order.TotalPackages.HasValue)
+        var orderIds = order.OrderConsolidationId is int consolidationId
+            ? await _db.Orders
+                .Where(candidate => candidate.OrderConsolidationId == consolidationId)
+                .Select(candidate => candidate.Id)
+                .ToListAsync()
+            : new List<int> { order.Id };
+        var members = await _db.Orders
+            .Where(candidate => orderIds.Contains(candidate.Id))
+            .Include(candidate => candidate.Client)
+            .Include(candidate => candidate.Packages)
+            .Include(candidate => candidate.OrderConsolidation)
+            .ToListAsync();
+
+        var unavailableMember = members.FirstOrDefault(member =>
+            member.DeliveryRouteId != null
+            || member.MergedIntoOrderId != null
+            || (member.Status != Models.OrderStatus.Pending
+                && member.Status != Models.OrderStatus.Confirmed
+                && member.Status != Models.OrderStatus.Postponed));
+        if (unavailableMember is not null)
+            return Conflict(new { message = $"La bolsa debe agregarse completa. El pedido #{unavailableMember.Id} ya no está disponible." });
+
+        if (members.Any(member => !member.TotalPackages.HasValue))
         {
             return BadRequest(new
             {
                 code = "PACKAGES_REQUIRED",
-                message = "Este pedido no tiene bolsas resueltas. Genera sus bolsas o confirma que no lleva antes de agregarlo a la ruta."
+                message = "La bolsa debe tener resueltas las bolsas de todos sus pedidos. Completa el armado antes de agregarla a la ruta."
             });
         }
 
-        order.DeliveryRouteId = id;
-        order.Status = Models.OrderStatus.InRoute;
-
-        var delivery = new Delivery
-        {
-            OrderId = orderId,
-            Kind = DeliveryKind.Order,
-            DeliveryRouteId = id,
-            SortOrder = route.Deliveries.Count + 1,
-            Status = DeliveryStatus.Pending
-        };
-        _db.Deliveries.Add(delivery);
+        var sortOrder = route.Deliveries.Count == 0 ? 1 : route.Deliveries.Max(delivery => delivery.SortOrder) + 1;
+        foreach (var member in members)
+            _db.Deliveries.Add(DeliveryRetryPolicy.CreateForRoute(member, route, sortOrder));
         await _db.SaveChangesAsync();
 
         if (!string.IsNullOrEmpty(route.DriverToken))
         {
-            await _push.NotifyDriverFcmAsync(route.DriverToken, route.Name ?? "Ruta actualizada", $"Se agregaron entregas. Nueva cuenta: {route.Deliveries.Count + 1}", new Dictionary<string, string> { { "action", "REFRESH_ROUTE" } });
+            var stopCount = await _db.Deliveries.Where(delivery => delivery.DeliveryRouteId == id)
+                .Select(delivery => delivery.Order != null && delivery.Order.OrderConsolidationId.HasValue
+                    ? $"bag:{delivery.Order.OrderConsolidationId.Value}"
+                    : delivery.Kind == DeliveryKind.Tanda
+                        ? $"tanda:{delivery.TandaParticipantId}"
+                        : $"order:{delivery.OrderId}")
+                .Distinct()
+                .CountAsync();
+            await _push.NotifyDriverFcmAsync(route.DriverToken, route.Name ?? "Ruta actualizada", $"Se agregó una parada. Total: {stopCount}", new Dictionary<string, string> { { "action", "REFRESH_ROUTE" } });
             await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("RouteUpdated", new { id = route.Id });
         }
 
@@ -864,6 +1023,9 @@ public class RoutesController : ControllerBase
                 .ThenInclude(d => d.Order)
                     .ThenInclude(o => o!.Client)
             .Include(r => r.Deliveries)
+                .ThenInclude(d => d.Order)
+                    .ThenInclude(o => o!.OrderConsolidation)
+            .Include(r => r.Deliveries)
                 .ThenInclude(d => d.TandaParticipant)
                     .ThenInclude(p => p!.Client)
             .FirstOrDefaultAsync(r => r.Id == routeId);
@@ -899,19 +1061,30 @@ public class RoutesController : ControllerBase
         var lat = startLat ?? depot.lat;
         var lng = startLng ?? depot.lng;
 
-        var deliveryById = route.Deliveries.ToDictionary(d => StopIdFor(d), d => d);
-        var stops = route.Deliveries.Select(d =>
+        var deliveriesByStop = route.Deliveries
+            .GroupBy(StopIdFor)
+            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+        var stops = deliveriesByStop.Select(group =>
         {
-            var client = d.Kind == DeliveryKind.Tanda ? d.TandaParticipant?.Client : d.Order?.Client;
-            return new RouteStop(StopIdFor(d), client?.Latitude, client?.Longitude);
+            var delivery = group.Value[0];
+            var consolidation = delivery.Order?.OrderConsolidation;
+            var primaryOrder = consolidation is null
+                ? delivery.Order
+                : group.Value.Select(item => item.Order).FirstOrDefault(candidate => candidate?.Id == consolidation.PrimaryOrderId);
+            var client = delivery.Kind == DeliveryKind.Tanda ? delivery.TandaParticipant?.Client : primaryOrder?.Client;
+            return new RouteStop(
+                group.Key,
+                consolidation is null ? client?.Latitude : consolidation.PrimaryLatitude,
+                consolidation is null ? client?.Longitude : consolidation.PrimaryLongitude);
         }).ToList();
 
         var optimized = await _optimizer.OptimizeAsync(stops, lat, lng);
 
         for (int i = 0; i < optimized.OrderedStopIds.Count; i++)
         {
-            if (deliveryById.TryGetValue(optimized.OrderedStopIds[i], out var d))
-                d.SortOrder = i + 1;
+            if (deliveriesByStop.TryGetValue(optimized.OrderedStopIds[i], out var groupedDeliveries))
+                foreach (var delivery in groupedDeliveries)
+                    delivery.SortOrder = i + 1;
         }
 
         await _db.SaveChangesAsync();
@@ -919,7 +1092,51 @@ public class RoutesController : ControllerBase
     }
 
     private static string StopIdFor(Delivery d) =>
-        d.Kind == DeliveryKind.Tanda ? $"tanda:{d.TandaParticipantId}" : $"order:{d.OrderId}";
+        d.Kind == DeliveryKind.Tanda
+            ? $"tanda:{d.TandaParticipantId}"
+            : d.Order?.OrderConsolidationId is int consolidationId
+                ? $"bag:{consolidationId}"
+                : $"order:{d.OrderId}";
+
+    private static List<Delivery> KeepConsolidatedDeliveriesTogether(
+        IEnumerable<Delivery> source,
+        IReadOnlyList<int> requestedOrder)
+    {
+        var deliveries = source.ToList();
+        var byId = deliveries.ToDictionary(delivery => delivery.Id);
+        var includedDeliveryIds = new HashSet<int>();
+        var includedConsolidationIds = new HashSet<int>();
+        var ordered = new List<Delivery>(deliveries.Count);
+
+        foreach (var deliveryId in requestedOrder)
+        {
+            if (!byId.TryGetValue(deliveryId, out var delivery) || includedDeliveryIds.Contains(delivery.Id))
+                continue;
+
+            var consolidationId = delivery.Order?.OrderConsolidationId;
+            if (consolidationId is not int groupId)
+            {
+                if (includedDeliveryIds.Add(delivery.Id)) ordered.Add(delivery);
+                continue;
+            }
+
+            if (!includedConsolidationIds.Add(groupId)) continue;
+            foreach (var memberDelivery in deliveries
+                .Where(candidate => candidate.Order?.OrderConsolidationId == groupId)
+                .OrderBy(candidate => candidate.SortOrder)
+                .ThenBy(candidate => candidate.Id))
+            {
+                if (includedDeliveryIds.Add(memberDelivery.Id)) ordered.Add(memberDelivery);
+            }
+        }
+
+        foreach (var delivery in deliveries.OrderBy(candidate => candidate.SortOrder).ThenBy(candidate => candidate.Id))
+        {
+            if (includedDeliveryIds.Add(delivery.Id)) ordered.Add(delivery);
+        }
+
+        return ordered;
+    }
 
     private static ObjectResult EntitlementPaymentRequired(EntitlementLimitExceededException ex)
     {
@@ -941,19 +1158,51 @@ public class RoutesController : ControllerBase
         var route = await _db.DeliveryRoutes.Include(r => r.Deliveries).FirstOrDefaultAsync(r => r.Id == id);
         if (route == null) return NotFound("Ruta no encontrada");
 
-        var delivery = await _db.Deliveries.FirstOrDefaultAsync(d => d.DeliveryRouteId == id && d.OrderId == orderId);
-        if (delivery == null) return NotFound("Entrega no encontrada en esta ruta.");
+        var order = await _db.Orders.FirstOrDefaultAsync(candidate => candidate.Id == orderId);
+        if (order is null) return NotFound("Pedido no encontrado.");
 
-        var order = await _db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
-        if (order != null) { order.DeliveryRouteId = null; order.Status = Models.OrderStatus.Pending; }
+        var memberIds = order.OrderConsolidationId is int consolidationId
+            ? await _db.Orders
+                .Where(candidate => candidate.OrderConsolidationId == consolidationId)
+                .Select(candidate => candidate.Id)
+                .ToListAsync()
+            : new List<int> { orderId };
+        var deliveries = await _db.Deliveries
+            .Include(delivery => delivery.Order)
+            .Where(delivery => delivery.DeliveryRouteId == id
+                && delivery.OrderId.HasValue
+                && memberIds.Contains(delivery.OrderId.Value))
+            .ToListAsync();
+        if (deliveries.Count == 0) return NotFound("La entrega no se encontró en esta ruta.");
 
-        _db.Deliveries.Remove(delivery);
+        if (deliveries.Any(delivery => delivery.Status is DeliveryStatus.Delivered or DeliveryStatus.NotDelivered))
+            return Conflict("La bolsa ya tiene pedidos cerrados en esta ruta y no se puede retirar parcialmente.");
+
+        foreach (var delivery in deliveries)
+        {
+            if (delivery.Order is not null)
+            {
+                delivery.Order.DeliveryRouteId = null;
+                delivery.Order.Status = Models.OrderStatus.Pending;
+            }
+        }
+
+        _db.Deliveries.RemoveRange(deliveries);
         await _db.SaveChangesAsync();
 
         await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("RouteUpdated", new { id = route.Id });
-        await NotifyRouteDriverAsync(route, "📦 Pedido eliminado de ruta", $"Se eliminó un pedido de {route.Name}.", new Dictionary<string, string> { { "action", "REFRESH_ROUTE" } });
+        await NotifyRouteDriverAsync(route, "📦 Parada eliminada de ruta",
+            order.OrderConsolidationId is int removedConsolidationId
+                ? $"Se eliminó la bolsa #{removedConsolidationId} completa de {route.Name}."
+                : $"Se eliminó un pedido de {route.Name}.",
+            new Dictionary<string, string> { { "action", "REFRESH_ROUTE" } });
 
-        return Ok(new { Message = "Orden eliminada de la ruta correctamente" });
+        return Ok(new
+        {
+            Message = order.OrderConsolidationId is int removedId
+                ? $"Bolsa #{removedId} y sus pedidos devueltos a pendientes."
+                : "Pedido eliminado de la ruta correctamente"
+        });
     }
 
     [HttpDelete("{id}/remove-tanda/{tandaParticipantId}")]
@@ -1160,6 +1409,7 @@ public class RoutesController : ControllerBase
             await _db.SaveChangesAsync();
 
             var allCurrent = await _db.Deliveries
+                .Include(d => d.Order).ThenInclude(o => o!.OrderConsolidation)
                 .Include(d => d.Order).ThenInclude(o => o!.Client)
                 .Include(d => d.TandaParticipant).ThenInclude(p => p!.Client)
                 .Where(d => d.DeliveryRouteId == id)
@@ -1172,23 +1422,41 @@ public class RoutesController : ControllerBase
                 .Where(d => d.Status != DeliveryStatus.Delivered && d.Status != DeliveryStatus.NotDelivered)
                 .ToList();
 
-            for (int i = 0; i < locked.Count; i++) locked[i].SortOrder = i + 1;
-            int offsetForPending = locked.Count + 1;
+            var lockedGroups = locked
+                .GroupBy(StopIdFor)
+                .OrderBy(group => group.Min(delivery => delivery.SortOrder))
+                .ToList();
+            for (int i = 0; i < lockedGroups.Count; i++)
+                foreach (var delivery in lockedGroups[i])
+                    delivery.SortOrder = i + 1;
+            int offsetForPending = lockedGroups.Count + 1;
 
             if (pendingToOptimize.Count > 0)
             {
                 var depot = await DepotCenterAsync();
                 var centerLat = depot.lat;
                 var centerLng = depot.lng;
-                var stops = pendingToOptimize.Select(d =>
+                var pendingGroups = pendingToOptimize
+                    .GroupBy(StopIdFor)
+                    .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+                var stops = pendingGroups.Select(group =>
                 {
-                    var client = d.Kind == DeliveryKind.Tanda ? d.TandaParticipant?.Client : d.Order?.Client;
-                    return new RouteStop(StopIdFor(d), client?.Latitude, client?.Longitude);
+                    var delivery = group.Value[0];
+                    var consolidation = delivery.Order?.OrderConsolidation;
+                    var primaryOrder = consolidation is null
+                        ? delivery.Order
+                        : group.Value.Select(item => item.Order).FirstOrDefault(order => order?.Id == consolidation.PrimaryOrderId);
+                    var client = delivery.Kind == DeliveryKind.Tanda ? delivery.TandaParticipant?.Client : primaryOrder?.Client;
+                    return new RouteStop(
+                        group.Key,
+                        consolidation is null ? client?.Latitude : consolidation.PrimaryLatitude,
+                        consolidation is null ? client?.Longitude : consolidation.PrimaryLongitude);
                 }).ToList();
                 var optimized = await _optimizer.OptimizeAsync(stops, centerLat, centerLng);
-                var byStopId = pendingToOptimize.ToDictionary(StopIdFor, d => d);
                 for (int i = 0; i < optimized.OrderedStopIds.Count; i++)
-                    if (byStopId.TryGetValue(optimized.OrderedStopIds[i], out var d)) d.SortOrder = offsetForPending + i;
+                    if (pendingGroups.TryGetValue(optimized.OrderedStopIds[i], out var groupedDeliveries))
+                        foreach (var delivery in groupedDeliveries)
+                            delivery.SortOrder = offsetForPending + i;
             }
 
             await _db.SaveChangesAsync();
@@ -1223,6 +1491,7 @@ public class RoutesController : ControllerBase
 
         var deliveries = await _db.Deliveries
             .Include(d => d.Order).ThenInclude(o => o!.Client)
+            .Include(d => d.Order).ThenInclude(o => o!.OrderConsolidation)
             .Include(d => d.Order).ThenInclude(o => o!.Payments)
             .Include(d => d.Order).ThenInclude(o => o!.Items)
             .Include(d => d.Order).ThenInclude(o => o!.Packages)
@@ -1370,5 +1639,34 @@ public class RoutesController : ControllerBase
         await _db.SaveChangesAsync();
 
         return Ok(new { Message = "Ruta liquidada exitosamente.", route.LiquidatedAt });
+    }
+
+    /// <summary>GET /api/routes/exchange-rate - Tipo de cambio diario del negocio</summary>
+    [HttpGet("exchange-rate")]
+    public async Task<ActionResult<DailyExchangeRateDto>> GetDailyExchangeRate()
+    {
+        var settings = await _db.GetOrCreateTenantSettingsAsync();
+        return Ok(new DailyExchangeRateDto(settings.DailyExchangeRate, settings.ExchangeRateUpdatedAt));
+    }
+
+    /// <summary>POST /api/routes/exchange-rate - Actualiza tipo de cambio diario del negocio</summary>
+    [HttpPost("exchange-rate")]
+    public async Task<ActionResult<DailyExchangeRateDto>> SetDailyExchangeRate([FromBody] SetExchangeRateRequest req)
+    {
+        if (req.ExchangeRate <= 0 || req.ExchangeRate > 200)
+            return BadRequest(new { message = "El tipo de cambio debe ser mayor a 0." });
+
+        var settings = await _db.GetOrCreateTenantSettingsAsync();
+        settings.DailyExchangeRate = req.ExchangeRate;
+        settings.ExchangeRateUpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+
+        await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("ExchangeRateUpdated", new
+        {
+            ExchangeRate = settings.DailyExchangeRate,
+            UpdatedAt = settings.ExchangeRateUpdatedAt
+        });
+
+        return Ok(new DailyExchangeRateDto(settings.DailyExchangeRate, settings.ExchangeRateUpdatedAt));
     }
 }

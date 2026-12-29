@@ -50,34 +50,32 @@ public class ShareLandingController : ControllerBase
         _config = config;
     }
 
-    /// <summary>GET /o/{accessToken} — muro de instalación (HTML). El parámetro
-    /// se llama <c>accessToken</c> para que TenantResolutionMiddleware resuelva
-    /// el negocio del pedido y el filtro global multi-tenant lo encuentre.</summary>
+    /// <summary>GET /o/{accessToken} — enlace corto del pedido. Registra la impresión
+    /// server-side y redirige directo a la vista PWA del pedido (con opción de instalar
+    /// la app web y llevar todas sus compras en un solo lugar).</summary>
     [HttpGet("/o/{accessToken}")]
     [EnableRateLimiting(SecurityRateLimitPolicies.PublicTokenRead)]
     public async Task<IActionResult> Landing(string accessToken)
     {
         var order = await LoadOrderAsync(accessToken);
 
-        string? businessName = null;
-        string? businessLogo = null;
+        string? slug = null;
         if (order != null)
         {
-            var biz = await _db.Businesses.AsNoTracking()
+            slug = await _db.Businesses.AsNoTracking()
                 .Where(b => b.Id == order.BusinessId)
-                .Select(b => new { b.Name, b.LogoUrl })
+                .Select(b => b.Slug)
                 .FirstOrDefaultAsync();
-            businessName = biz?.Name;
-            businessLogo = biz?.LogoUrl;
         }
 
-        // Registramos la impresión server-side (jamás se pierde aunque el JS
-        // del muro no cargue). El click tracking (open_app / store_*) lo hace
-        // el JS del muro con un POST a /api/link-events.
         await RecordImpressionAsync(accessToken, order?.BusinessId);
 
-        var html = BuildLandingHtml(accessToken, order, businessName, businessLogo);
-        return Content(html, "text/html; charset=utf-8");
+        var escapedToken = Uri.EscapeDataString(accessToken);
+        var destination = string.IsNullOrWhiteSpace(slug)
+            ? $"/pedido/{escapedToken}"
+            : $"/{Uri.EscapeDataString(slug)}/pedido/{escapedToken}";
+
+        return Redirect(destination);
     }
 
     /// <summary>GET /api/pedido/{accessToken}/teaser — vista previa mínima pública.</summary>
@@ -169,7 +167,7 @@ public class ShareLandingController : ControllerBase
                 apps = Array.Empty<string>(),
                 details = new[]
                 {
-                    new { appID = appId, paths = new[] { "/o/*", "/pedido/*", "/store/*", "/caja/*" } },
+                    new { appID = appId, paths = new[] { "/o/*", "/pedido/*", "/*/o/*", "/*/pedido/*", "/store/*", "/caja/*" } },
                 },
             },
         };

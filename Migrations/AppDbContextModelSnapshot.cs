@@ -134,8 +134,14 @@ namespace EntregasApi.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(1);
 
+                    b.Property<decimal>("DailyExchangeRate")
+                        .HasColumnType("numeric");
+
                     b.Property<decimal>("DefaultShippingCost")
                         .HasColumnType("numeric");
+
+                    b.Property<DateTime?>("ExchangeRateUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("LinkExpirationHours")
                         .HasColumnType("integer");
@@ -424,6 +430,10 @@ namespace EntregasApi.Migrations
 
                     b.Property<string>("DeliveryInstructions")
                         .HasColumnType("text");
+
+                    b.Property<string>("FacebookProfileUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<double?>("Latitude")
                         .HasColumnType("double precision");
@@ -1845,7 +1855,20 @@ namespace EntregasApi.Migrations
                     b.Property<int>("ClientId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("ConsolidationOwnerClientId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ConsolidationOwnerNameSnapshot")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("DeliveredWithoutPayment")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("DeliveredWithoutPaymentAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("DeliveryInstructions")
@@ -1869,6 +1892,9 @@ namespace EntregasApi.Migrations
                     b.Property<bool>("IsFullyPacked")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsOpenDate")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTime?>("MergedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1878,11 +1904,20 @@ namespace EntregasApi.Migrations
                     b.Property<DateTime?>("NotifiedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("OrderConsolidationId")
+                        .HasColumnType("integer");
+
                     b.Property<int>("OrderNumber")
                         .HasColumnType("integer");
 
                     b.Property<int>("OrderType")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("PackagesConfirmed")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("PackagesReminderSentAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("PaymentMethod")
                         .HasColumnType("text");
@@ -1920,6 +1955,10 @@ namespace EntregasApi.Migrations
                     b.Property<int?>("TotalPackages")
                         .HasColumnType("integer");
 
+                    b.Property<string>("UnpaidDeliveryReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AccessToken")
@@ -1933,6 +1972,8 @@ namespace EntregasApi.Migrations
 
                     b.HasIndex("MergedIntoOrderId");
 
+                    b.HasIndex("OrderConsolidationId");
+
                     b.HasIndex("SalesPeriodId");
 
                     b.HasIndex("BusinessId", "OrderNumber")
@@ -1940,6 +1981,58 @@ namespace EntregasApi.Migrations
                         .HasDatabaseName("IX_Orders_BusinessId_OrderNumber");
 
                     b.ToTable("Orders");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.OrderConsolidation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BusinessId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeliveryInstructionsSnapshot")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("PrimaryAddressSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("PrimaryClientId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PrimaryClientNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<double?>("PrimaryLatitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("PrimaryLongitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("PrimaryOrderId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("BusinessId", "CreatedAtUtc")
+                        .HasDatabaseName("IX_OrderConsolidations_BusinessId_CreatedAtUtc");
+
+                    b.ToTable("OrderConsolidations");
                 });
 
             modelBuilder.Entity("EntregasApi.Models.OrderItem", b =>
@@ -2160,6 +2253,73 @@ namespace EntregasApi.Migrations
                     b.ToTable("OrderPayments");
                 });
 
+            modelBuilder.Entity("EntregasApi.Models.OrderPaymentReport", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int>("BusinessId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<int?>("ConfirmedPaymentId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProofImageUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("BusinessId", "Status", "CreatedAt");
+
+                    b.ToTable("OrderPaymentReports");
+                });
+
             modelBuilder.Entity("EntregasApi.Models.OrderRating", b =>
                 {
                     b.Property<int>("Id")
@@ -2197,6 +2357,56 @@ namespace EntregasApi.Migrations
                     b.HasIndex("OrderId");
 
                     b.ToTable("OrderRatings");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.OrderReminder", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BusinessId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("LeadMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("RemindAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("TargetAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("OrderId")
+                        .IsUnique();
+
+                    b.HasIndex("SentAt", "RemindAt");
+
+                    b.ToTable("OrderReminders");
                 });
 
             modelBuilder.Entity("EntregasApi.Models.PayoutAccount", b =>
@@ -2325,6 +2535,9 @@ namespace EntregasApi.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Auth")
                         .IsRequired()
                         .HasMaxLength(512)
@@ -2373,6 +2586,9 @@ namespace EntregasApi.Migrations
 
                     b.HasIndex("Endpoint")
                         .IsUnique();
+
+                    b.HasIndex("Role", "AccountId")
+                        .HasDatabaseName("IX_PushSub_Role_AccountId");
 
                     b.HasIndex("Role", "ClientId")
                         .HasDatabaseName("IX_PushSub_Role_ClientId");
@@ -3181,6 +3397,10 @@ namespace EntregasApi.Migrations
                         .HasDefaultValue(1)
                         .HasColumnName("business_id");
 
+                    b.Property<decimal?>("CashPrice")
+                        .HasColumnType("decimal(12, 2)")
+                        .HasColumnName("cash_price");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -3666,6 +3886,11 @@ namespace EntregasApi.Migrations
                         .HasForeignKey("MergedIntoOrderId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("EntregasApi.Models.OrderConsolidation", "OrderConsolidation")
+                        .WithMany("Orders")
+                        .HasForeignKey("OrderConsolidationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("EntregasApi.Models.SalesPeriod", "SalesPeriod")
                         .WithMany("Orders")
                         .HasForeignKey("SalesPeriodId")
@@ -3677,7 +3902,18 @@ namespace EntregasApi.Migrations
 
                     b.Navigation("MergedIntoOrder");
 
+                    b.Navigation("OrderConsolidation");
+
                     b.Navigation("SalesPeriod");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.OrderConsolidation", b =>
+                {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EntregasApi.Models.OrderItem", b =>
@@ -3753,7 +3989,41 @@ namespace EntregasApi.Migrations
                     b.Navigation("Order");
                 });
 
+            modelBuilder.Entity("EntregasApi.Models.OrderPaymentReport", b =>
+                {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EntregasApi.Models.Order", "Order")
+                        .WithMany("PaymentReports")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+                });
+
             modelBuilder.Entity("EntregasApi.Models.OrderRating", b =>
+                {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EntregasApi.Models.Order", "Order")
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.OrderReminder", b =>
                 {
                     b.HasOne("EntregasApi.Models.Business", null)
                         .WithMany()
@@ -4097,7 +4367,14 @@ namespace EntregasApi.Migrations
 
                     b.Navigation("Packages");
 
+                    b.Navigation("PaymentReports");
+
                     b.Navigation("Payments");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.OrderConsolidation", b =>
+                {
+                    b.Navigation("Orders");
                 });
 
             modelBuilder.Entity("EntregasApi.Models.Raffle", b =>

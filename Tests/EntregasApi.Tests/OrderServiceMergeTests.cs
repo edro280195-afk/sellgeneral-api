@@ -144,6 +144,61 @@ public class OrderServiceMergeTests
         Assert.False(result.Success);
     }
 
+    [Fact]
+    public async Task MergeOrdersAsync_CrossClientSamePerson_MergesClientsSavesAliasAndReassignsOrders()
+    {
+        using var ctx = TestDbContextFactory.Create();
+        var oldProfile = await SeedClientAsync(ctx, "Lupita Perez");
+        oldProfile.Phone = "8671112233";
+        oldProfile.CurrentPoints = 40;
+        oldProfile.LifetimePoints = 40;
+
+        var newFbProfile = await SeedClientAsync(ctx, "Lupe Beauty Shop");
+        newFbProfile.Address = "Calle Reforma 123";
+        newFbProfile.CurrentPoints = 25;
+        newFbProfile.LifetimePoints = 25;
+        await ctx.SaveChangesAsync();
+
+        var targetOrder = await SeedOrderAsync(ctx, oldProfile, new[] { ("Blusa", 1, 200m) });
+        var sourceOrder = await SeedOrderAsync(ctx, newFbProfile, new[] { ("Vestido", 1, 350m) });
+        var extraSourceOrder = await SeedOrderAsync(ctx, newFbProfile, new[] { ("Aretes", 1, 90m) });
+
+        var service = new EntregasApi.Services.OrderService(ctx);
+        var result = await service.MergeOrdersAsync(
+            targetOrder.Id,
+            sourceOrder.Id,
+            mergeClients: true,
+            useSourceClientName: true);
+
+        Assert.True(result.Success, result.Error);
+        Assert.True(result.ClientMerged);
+        Assert.Equal("Lupita Perez", result.SavedAlias);
+
+        ctx.ChangeTracker.Clear();
+
+        // Solo queda una ficha de clienta, con el nuevo nombre de Facebook y el viejo como alias.
+        var surviving = Assert.Single(await ctx.Clients.Include(c => c.Aliases).ToListAsync());
+        Assert.Equal(oldProfile.Id, surviving.Id);
+        Assert.Equal("Lupe Beauty Shop", surviving.Name);
+        Assert.Equal("8671112233", surviving.Phone);
+        Assert.Equal("Calle Reforma 123", surviving.Address);
+        Assert.Equal(65, surviving.CurrentPoints);
+        Assert.Contains(surviving.Aliases, a => a.Alias == "Lupita Perez");
+
+        // Los artículos movidos NO se marcan como de otra clienta porque es la misma persona.
+        var persistedTarget = await ctx.Orders.Include(o => o.Items).SingleAsync(o => o.Id == targetOrder.Id);
+        Assert.Equal(2, persistedTarget.Items.Count);
+        Assert.All(persistedTarget.Items, i => Assert.Null(i.OriginalClientId));
+
+        // Cualquier otro pedido del perfil duplicado ahora apunta a la ficha sobreviviente.
+        var persistedExtra = await ctx.Orders.SingleAsync(o => o.Id == extraSourceOrder.Id);
+        Assert.Equal(oldProfile.Id, persistedExtra.ClientId);
+
+        // Quedan registrados ambos audits.
+        Assert.Single(await ctx.OrderMergeAudits.ToListAsync());
+        Assert.Single(await ctx.ClientMergeAudits.ToListAsync());
+    }
+
     private static async Task<Client> SeedClientAsync(AppDbContext ctx, string name)
     {
         var client = new Client { BusinessId = 1, Name = name, NormalizedName = name.ToLower() };

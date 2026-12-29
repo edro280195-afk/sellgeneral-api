@@ -49,7 +49,7 @@ public class OrdersController : ControllerBase
     }
 
     // Dominio público del negocio activo (antes el fijo App:FrontendUrl).
-    private string FrontendUrl => PublicLinkUrlResolver.Resolve(_currentBusiness.Current, _config);
+    private string FrontendUrl => PublicLinkUrlResolver.ResolveTenantBaseUrl(_currentBusiness.Current, _config);
 
     [HttpPost("{id}/apply-birthday-discount")]
     public async Task<ActionResult<OrderSummaryDto>> ApplyBirthdayDiscount(int id)
@@ -192,7 +192,13 @@ public class OrdersController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(status))
         {
-            if (Enum.TryParse<EntregasApi.Models.OrderStatus>(status, true, out var parsedStatus))
+            if (status.Equals("unpaid_delivered", StringComparison.OrdinalIgnoreCase))
+            {
+                query = query.Where(o =>
+                    o.Status == EntregasApi.Models.OrderStatus.Delivered &&
+                    (o.DeliveredWithoutPayment || o.Total > (o.Payments.Sum(p => p.Amount) + o.AdvancePayment)));
+            }
+            else if (Enum.TryParse<EntregasApi.Models.OrderStatus>(status, true, out var parsedStatus))
             {
                 query = query.Where(o => o.Status == parsedStatus);
             }
@@ -290,7 +296,9 @@ public class OrdersController : ControllerBase
             .Where(o => o.Status == OrderStatus.Pending
                 || o.Status == OrderStatus.Confirmed
                 || o.Status == OrderStatus.Postponed)
-            .Where(o => !o.MergedIntoOrderId.HasValue && !o.Packages.Any())
+            .Where(o => !o.MergedIntoOrderId.HasValue
+                && !o.OrderConsolidationId.HasValue
+                && !o.Packages.Any())
             .Include(o => o.Client)
             .Include(o => o.Items)
             .Include(o => o.Payments);
@@ -309,6 +317,7 @@ public class OrdersController : ControllerBase
                 query = query.Where(o =>
                     (o.Client != null && o.Client.Name.ToLower().Contains(searchTerm))
                     || (o.Client != null && o.Client.Phone != null && o.Client.Phone.Contains(searchTerm))
+                    || (o.Client != null && _db.ClientAliases.Any(a => a.ClientId == o.ClientId && a.Alias.ToLower().Contains(searchTerm)))
                     || _db.OrderItems.Any(i => i.OrderId == o.Id && i.ProductName.ToLower().Contains(searchTerm)));
             }
         }
@@ -332,6 +341,23 @@ public class OrdersController : ControllerBase
     /// cancelados. Los entregados-con-saldo (fugas) se devuelven primero por ser los más urgentes.
     /// Filtro opcional por corte de venta.
     /// </summary>
+    /// <summary>GET /api/orders/unpaid-delivered - Pedidos entregados que aún tienen saldo pendiente.</summary>
+    [HttpGet("unpaid-delivered")]
+    public async Task<ActionResult<List<OrderSummaryDto>>> GetUnpaidDelivered()
+    {
+        var orders = await _db.Orders
+            .Include(o => o.Client)
+            .Include(o => o.Items)
+            .Include(o => o.Payments)
+            .Include(o => o.SalesPeriod)
+            .Where(o => o.Status == OrderStatus.Delivered
+                && (o.DeliveredWithoutPayment || o.Total > (o.Payments.Sum(p => p.Amount) + o.AdvancePayment)))
+            .OrderByDescending(o => o.DeliveredWithoutPaymentAt ?? o.CreatedAt)
+            .ToListAsync();
+
+        return Ok(orders.Select(o => ExcelService.MapToSummary(o, o.Client, FrontendUrl)).ToList());
+    }
+
     [HttpGet("unpaid")]
     public async Task<ActionResult<List<OrderSummaryDto>>> GetUnpaid([FromQuery] int? salesPeriodId = null)
     {
@@ -367,6 +393,10 @@ public class OrdersController : ControllerBase
         var totalOrders = await _db.Orders.CountAsync();
 
         var pendingOrders = await _db.Orders.CountAsync(o => o.Status == EntregasApi.Models.OrderStatus.Pending);
+        var inRouteOrders = await _db.Orders.CountAsync(o => o.Status == EntregasApi.Models.OrderStatus.InRoute);
+        var unpaidDelivered = await _db.Orders.CountAsync(o =>
+            o.Status == EntregasApi.Models.OrderStatus.Delivered &&
+            (o.DeliveredWithoutPayment || o.Total > (o.Payments.Sum(p => p.Amount) + o.AdvancePayment)));
 
         // 🚀 CORRECCIÓN: Por Cobrar (Todos los NO entregados/cancelados menos sus abonos)
         var activeOrders = await _db.Orders
@@ -377,10 +407,10 @@ public class OrdersController : ControllerBase
             .ToListAsync(); // Lo traemos a memoria RAM para sumar seguros
 
         // Hacemos la matemática exacta en C# (Total del pedido - Suma de sus pagos)
-        var pendingAmount = activeOrders.Sum(o => o.Total - (o.Payments?.Sum(p => p.Amount) ?? 0));
+        var pendingAmount = activeOrders.Sum(o => Math.Max(0m, o.Total - (o.Payments?.Sum(p => p.Amount) ?? 0) - o.AdvancePayment));
 
         // 🚀 Ajustar la Zona Horaria para el Cobrado Hoy (CST México) de manera idéntica al Dashboard
-        var mexicoTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time (Mexico)") ?? TimeZoneInfo.FindSystemTimeZoneById("America/Mexico_City");
+        var mexicoTimeZone = BackendExtensions.GetMexicoZone();
         var nowMexico = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, mexicoTimeZone);
         
         var todayStartMexico = new DateTime(nowMexico.Year, nowMexico.Month, nowMexico.Day, 0, 0, 0);
@@ -395,7 +425,7 @@ public class OrdersController : ControllerBase
             .Where(p => p.Date >= todayStartUtc && p.Date <= todayEndUtc)
             .Sum(p => p.Amount);
 
-        return Ok(new OrderStatsDto(totalOrders, pendingOrders, pendingAmount, collectedToday));
+        return Ok(new OrderStatsDto(totalOrders, pendingOrders, pendingAmount, collectedToday, inRouteOrders, unpaidDelivered));
     }
 
     [HttpGet("generate-vapid")]
@@ -595,18 +625,24 @@ public class OrdersController : ControllerBase
         {
             // --- CREACIÓN NUEVA ---
             // No tiene pendientes, creamos uno nuevo.
+            if (OrderPackagePolicy.ValidateTotal(req.TotalPackages) is { } pkgErr)
+                return BadRequest(pkgErr);
 
             var accessToken = _tokenService.GenerateAccessToken();
             var dates = _orderService.CalculateOrderDates(client.Type, DateTime.UtcNow, req.ScheduledDeliveryDate);
+            var isOpenDate = req.IsOpenDate && !req.ScheduledDeliveryDate.HasValue;
 
-            // 6. Creamos la orden con la fecha calculada
+            // 6. Creamos la orden con la fecha calculada (o fecha abierta para ventas al contado)
             var newOrder = new Order
             {
                 ClientId      = client.Id,
                 AccessToken   = accessToken,
                 ShippingCost  = (reqOrderType == OrderType.PickUp) ? 0 : settings.DefaultShippingCost,
-                ExpiresAt     = dates.ExpiresAt,
-                ScheduledDeliveryDate = dates.ScheduledDeliveryDate,
+                ExpiresAt     = isOpenDate ? DateTime.UtcNow.AddDays(30) : dates.ExpiresAt,
+                ScheduledDeliveryDate = isOpenDate ? null : dates.ScheduledDeliveryDate,
+                IsOpenDate    = isOpenDate,
+                DeliveryTime  = string.IsNullOrWhiteSpace(req.DeliveryTime) ? null : req.DeliveryTime.Trim(),
+                Tags          = string.IsNullOrWhiteSpace(req.Tags) ? null : req.Tags.Trim(),
                 Status        = Models.OrderStatus.Pending,
                 OrderType     = reqOrderType,
                 AlternativeAddress = ClientDataPolicy.NormalizeOptionalAddress(req.AlternativeAddress),
@@ -637,6 +673,37 @@ public class OrdersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
+        // Pago inicial (ej. ventas al contado o anticipo al capturar)
+        if (req.InitialPaymentAmount is > 0m)
+        {
+            var initialPayment = new OrderPayment
+            {
+                BusinessId = existingOrder.BusinessId,
+                OrderId = existingOrder.Id,
+                Amount = req.InitialPaymentAmount.Value,
+                Method = string.IsNullOrWhiteSpace(req.InitialPaymentMethod) ? "Efectivo" : req.InitialPaymentMethod.Trim(),
+                Date = DateTime.UtcNow,
+                RegisteredBy = "Admin",
+                Notes = req.IsOpenDate ? "Pago inicial (venta al contado)" : "Anticipo al capturar"
+            };
+            _db.OrderPayments.Add(initialPayment);
+            existingOrder.Payments.Add(initialPayment);
+            if (existingOrder.Status == Models.OrderStatus.Pending)
+            {
+                existingOrder.Status = Models.OrderStatus.Confirmed;
+            }
+            await _db.SaveChangesAsync();
+        }
+
+        // Bolsas reales con QR al capturar, si la vendedora indicó cuántas bolsas lleva
+        if (req.TotalPackages.HasValue)
+        {
+            await _db.Entry(existingOrder).Collection(o => o.Packages).LoadAsync();
+            var pkgSync = OrderPackagePolicy.ApplyDeclaration(existingOrder, req.TotalPackages.Value, confirmed: true, DateTime.UtcNow);
+            _db.OrderPackages.AddRange(pkgSync.Created);
+            await _db.SaveChangesAsync();
+        }
+
         // 🤝 Auto-merge: si la clienta resultante choca con otra por teléfono+nombre muy parecido,
         // las fusionamos automáticamente y registramos el evento. No bloqueamos la creación
         // del pedido si la fusión falla.
@@ -662,6 +729,11 @@ public class OrdersController : ControllerBase
     {
         var order = await _db.Orders.FindAsync(id);
         if (order == null) return NotFound();
+
+        if (order.OrderConsolidationId.HasValue)
+        {
+            return Conflict($"El pedido forma parte de la bolsa #{order.OrderConsolidationId.Value}. No se puede borrar sin perder el historial de la bolsa.");
+        }
 
         // Usamos 'Delivery' (tu modelo) en lugar de 'RouteDelivery'
         var delivery = await _db.Deliveries
@@ -1276,6 +1348,12 @@ public class OrdersController : ControllerBase
                 order.Client.Phone = req.ClientPhone.Trim();
                 order.Client.NormalizedPhone = TextNormalizer.NormalizePhone(order.Client.Phone);
             }
+            if (req.ClientFacebookProfileUrl != null)
+            {
+                order.Client.FacebookProfileUrl = string.IsNullOrWhiteSpace(req.ClientFacebookProfileUrl)
+                    ? null
+                    : req.ClientFacebookProfileUrl.Trim();
+            }
             if (!string.IsNullOrEmpty(req.Type)) order.Client.Type = req.Type;
 
             // Si el tipo cambió, sincronizamos las caducidades de todos sus pedidos pendientes
@@ -1328,16 +1406,38 @@ public class OrdersController : ControllerBase
         order.PostponedAt = req.PostponedAt;
         order.PostponedNote = req.PostponedNote;
         order.Tags = req.Tags != null ? System.Text.Json.JsonSerializer.Serialize(req.Tags) : null;
-        order.DeliveryTime = req.DeliveryTime;
+        order.DeliveryTime = string.IsNullOrWhiteSpace(req.DeliveryTime) ? null : req.DeliveryTime.Trim();
         order.PickupDate = req.PickupDate;
         order.DeliveryInstructions = req.DeliveryInstructions;
+        if (req.IsOpenDate.HasValue) order.IsOpenDate = req.IsOpenDate.Value;
 
         // Re-calculamos expiración si cambió la fecha de entrega o el tipo de clienta
-        var finalDates = _orderService.CalculateOrderDates(order.Client?.Type ?? "Nueva", order.CreatedAt, req.ScheduledDeliveryDate);
-        order.ExpiresAt = finalDates.ExpiresAt;
-        order.ScheduledDeliveryDate = finalDates.ScheduledDeliveryDate;
+        if (req.ClearScheduledDeliveryDate)
+        {
+            var autoDates = _orderService.CalculateOrderDates(order.Client?.Type ?? "Nueva", order.CreatedAt, null);
+            order.ExpiresAt = autoDates.ExpiresAt;
+            order.ScheduledDeliveryDate = autoDates.ScheduledDeliveryDate;
+            order.IsOpenDate = false;
+        }
+        else if (req.ScheduledDeliveryDate.HasValue)
+        {
+            var manualDate = req.ScheduledDeliveryDate.Value;
+            var finalDates = _orderService.CalculateOrderDates(order.Client?.Type ?? "Nueva", order.CreatedAt, manualDate);
+            order.ExpiresAt = finalDates.ExpiresAt;
+            // Si incluye hora específica, conservamos el instante UTC completo; si no, la fecha calculada.
+            order.ScheduledDeliveryDate = manualDate.TimeOfDay != TimeSpan.Zero
+                ? DateTime.SpecifyKind(manualDate.Kind == DateTimeKind.Local ? manualDate.ToUniversalTime() : manualDate, DateTimeKind.Utc)
+                : finalDates.ScheduledDeliveryDate;
+            order.IsOpenDate = false;
+        }
+        else if (!order.IsOpenDate)
+        {
+            var finalDates = _orderService.CalculateOrderDates(order.Client?.Type ?? "Nueva", order.CreatedAt, order.ScheduledDeliveryDate);
+            order.ExpiresAt = finalDates.ExpiresAt;
+            order.ScheduledDeliveryDate = finalDates.ScheduledDeliveryDate;
+        }
 
-        order.Total = order.Subtotal + order.ShippingCost;
+        order.Total = Math.Max(0, order.Subtotal + order.ShippingCost - order.DiscountAmount);
 
         await _db.SaveChangesAsync();
 
@@ -1377,6 +1477,44 @@ public class OrdersController : ControllerBase
 
         order.NotifiedAt = req.Notified ? DateTime.UtcNow : null;
         await _db.SaveChangesAsync();
+
+        return Ok(ExcelService.MapToSummary(order, order.Client, FrontendUrl));
+    }
+
+    /// <summary>
+    /// PATCH /api/orders/{id}/packages - Declara rápidamente cuántas bolsas lleva el pedido
+    /// y genera las bolsas con QR que falten (o lo marca "Sin bolsas" si TotalPackages = 0).
+    /// </summary>
+    [HttpPatch("{id}/packages")]
+    public async Task<ActionResult<OrderSummaryDto>> SetPackages(int id, [FromBody] SetPackagesRequest req)
+    {
+        var order = await _db.Orders
+            .Include(o => o.Client)
+            .Include(o => o.Items)
+            .Include(o => o.Payments)
+            .Include(o => o.SalesPeriod)
+            .Include(o => o.Packages)
+            .AsSplitQuery()
+            .FirstOrDefaultAsync(o => o.Id == id);
+
+        if (order == null) return NotFound("Orden no encontrada");
+        if (OrderPackagePolicy.ValidateTotal(req.TotalPackages) is { } packagesError)
+            return BadRequest(packagesError);
+
+        var packagesSync = OrderPackagePolicy.ApplyDeclaration(order, req.TotalPackages, req.Confirmed, DateTime.UtcNow);
+        _db.OrderPackages.AddRange(packagesSync.Created);
+
+        await _db.SaveChangesAsync();
+
+        if (_hub != null && _tenant != null)
+        {
+            await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new
+            {
+                OrderId = order.Id,
+                Status = order.Status.ToString(),
+                UpdatedBy = "Admin"
+            });
+        }
 
         return Ok(ExcelService.MapToSummary(order, order.Client, FrontendUrl));
     }
@@ -1482,7 +1620,11 @@ public class OrdersController : ControllerBase
     [HttpPost("{id}/merge")]
     public async Task<ActionResult<OrderSummaryDto>> MergeOrders(int id, [FromBody] MergeOrdersRequest req)
     {
-        var result = await _orderService.MergeOrdersAsync(id, req.SourceOrderId);
+        var result = await _orderService.MergeOrdersAsync(
+            id,
+            req.SourceOrderId,
+            mergeClients: req.MergeClients,
+            useSourceClientName: req.UseSourceClientName);
         if (!result.Success) return BadRequest(new { message = result.Error });
 
         var merged = await _db.Orders
@@ -1630,23 +1772,57 @@ public class OrdersController : ControllerBase
         return Ok(new OrderPaymentDto(payment.Id, payment.OrderId, payment.Amount, payment.Method, payment.Date, payment.RegisteredBy, payment.Notes));
     }
 
-    /// <summary>DELETE /api/orders/{orderId}/payments/{paymentId}</summary>
+    /// <summary>
+    /// DELETE /api/orders/{orderId}/payments/{paymentId} — Quita un pago de forma segura.
+    /// Bloquea pagos de cajas POS cerradas o cobros aprobados en Mercado Pago.
+    /// </summary>
     [HttpDelete("{orderId}/payments/{paymentId}")]
-    public async Task<IActionResult> DeletePayment(int orderId, int paymentId)
+    public async Task<IActionResult> DeletePayment(
+        int orderId,
+        int paymentId,
+        [FromServices] IHttpClientFactory httpClientFactory)
     {
         var payment = await _db.OrderPayments
+            .Include(p => p.CashRegisterSession)
             .FirstOrDefaultAsync(p => p.Id == paymentId && p.OrderId == orderId);
 
         if (payment == null) return NotFound("Pago no encontrado");
 
+        string? mpStatus = null;
+        var mpId = OrderPaymentPolicy.TryGetMercadoPagoId(payment.Notes);
+        if (mpId.HasValue)
+        {
+            var lookup = await GetMercadoPagoStatusAsync(httpClientFactory, mpId.Value);
+            if (lookup.Failed)
+                return StatusCode(502, new { message = "No pude verificar este pago con Mercado Pago. Intenta de nuevo en un momento." });
+            mpStatus = lookup.Status;
+        }
+
+        var decision = OrderPaymentPolicy.EvaluateRemoval(payment.CashRegisterSession?.Status, mpStatus);
+        var blockMessage = OrderPaymentPolicy.BlockMessage(decision);
+        if (blockMessage != null)
+            return Conflict(new { message = blockMessage });
+
+        _logger.LogWarning(
+            "[Payments] Pago #{PaymentId} (${Amount} {Method}, por {RegisteredBy}, MP: {MpStatus}) eliminado del pedido #{OrderId}",
+            payment.Id, payment.Amount, payment.Method, payment.RegisteredBy, mpStatus ?? "n/a", orderId);
+
         _db.OrderPayments.Remove(payment);
         await _db.SaveChangesAsync();
 
-        // ✨ Notificar al conductor: el saldo a cobrar aumentó (pago eliminado)
         var affectedOrder = await _db.Orders
             .Include(o => o.Payments)
             .Include(o => o.Client)
             .FirstOrDefaultAsync(o => o.Id == orderId);
+
+        await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new
+        {
+            OrderId = orderId,
+            Status = affectedOrder?.Status.ToString(),
+            PaymentRemoved = true,
+            Amount = payment.Amount,
+            UpdatedBy = "Admin"
+        });
 
         if (affectedOrder?.DeliveryRouteId.HasValue == true)
         {
@@ -1655,7 +1831,8 @@ public class OrdersController : ControllerBase
             {
                 var totalPaid = affectedOrder.Payments.Sum(p => p.Amount);
                 var balanceDue = Math.Max(0, affectedOrder.Total - totalPaid);
-                await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("OrderDataChanged", new {
+                await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("OrderDataChanged", new
+                {
                     OrderId = orderId,
                     ClientName = affectedOrder.Client?.Name ?? "",
                     NewTotal = affectedOrder.Total,
@@ -1665,7 +1842,45 @@ public class OrdersController : ControllerBase
             }
         }
 
-        return NoContent();
+        return Ok(new
+        {
+            message = decision == OrderPaymentPolicy.RemovalDecision.AllowButMayReturn
+                ? "Pago quitado. Ojo: Mercado Pago aún lo tiene en revisión; si lo aprueba, se volverá a registrar solo."
+                : "Pago quitado.",
+            mercadoPagoStatus = mpStatus
+        });
+    }
+
+    private async Task<(string? Status, bool Failed)> GetMercadoPagoStatusAsync(
+        IHttpClientFactory httpClientFactory, long mercadoPagoPaymentId)
+    {
+        var mpAccessToken = _currentBusiness.Current?.MercadoPagoAccessToken;
+        if (string.IsNullOrWhiteSpace(mpAccessToken))
+        {
+            return (null, false);
+        }
+
+        try
+        {
+            using var client = httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.DefaultRequestHeaders.Add("Authorization", $"Bearer {mpAccessToken}");
+
+            var response = await client.GetAsync($"https://api.mercadopago.com/v1/payments/{mercadoPagoPaymentId}");
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return (null, false);
+            if (!response.IsSuccessStatusCode)
+                return (null, true);
+
+            using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var status = doc.RootElement.TryGetProperty("status", out var statusEl) ? statusEl.GetString() : null;
+            return (status, false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[Payments] Error consultando MP#{MpId}", mercadoPagoPaymentId);
+            return (null, true);
+        }
     }
 
     // ---------------------------------------------------------
@@ -1787,46 +2002,256 @@ public class OrdersController : ControllerBase
 
         if (order == null) return NotFound("Pedido no encontrado.");
 
-        // Averiguamos en qué número de bolsa nos quedamos (por si Miel agrega más días después)
-        // Capturamos el total antes de agregar entidades: EF actualiza la navegación
-        // order.Packages al rastrear cada nueva bolsa.
-        int existingPackageCount = order.Packages.Count;
-        int startingNumber = order.Packages.Any() ? order.Packages.Max(p => p.PackageNumber) + 1 : 1;
+        if (OrderPackagePolicy.ValidateAddition(order.Packages.Count, req.Count) is { } tooManyMessage)
+            return BadRequest(tooManyMessage);
 
-        var newPackages = new List<OrderPackage>();
-
-        for (int i = 0; i < req.Count; i++)
-        {
-            var packageId = Guid.NewGuid();
-            // QR estable de Nenis: NN-ORD[Id]-PKG[primeros 8 caracteres del Guid].
-            // El valor no depende de la impresora ni de la plantilla elegida.
-            string qrText = $"NN-ORD{order.Id}-PKG{packageId.ToString().Substring(0, 8).ToUpper()}";
-
-            var package = new OrderPackage
-            {
-                Id = packageId,
-                OrderId = order.Id,
-                PackageNumber = startingNumber + i,
-                QrCodeValue = qrText,
-                Status = PackageTrackingStatus.Packed,
-                MediaSize = mediaSize,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            newPackages.Add(package);
-            _db.OrderPackages.Add(package);
-        }
-
-        // Actualizamos las banderas rápidas de la orden principal
-        order.TotalPackages = existingPackageCount + newPackages.Count;
-        order.IsFullyPacked = true;
-        // Si agregamos nuevas bolsas, automáticamente ya no está "completamente cargada"
-        order.IsFullyLoaded = false;
+        var newPackages = OrderPackagePolicy.AddPackages(order, req.Count, DateTime.UtcNow, mediaSize).Created;
+        _db.OrderPackages.AddRange(newPackages);
 
         await _db.SaveChangesAsync();
 
+        if (_hub != null && _tenant != null)
+        {
+            await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new
+            {
+                OrderId = order.Id,
+                Status = order.Status.ToString(),
+                UpdatedBy = "Admin"
+            });
+        }
+
         var result = newPackages.Select(p => new OrderPackageDto(p.Id, p.PackageNumber, p.QrCodeValue, p.Status.ToString(), p.CreatedAt, p.LoadedAt, p.DeliveredAt, p.ReturnedAt, p.MediaSize.ToString()));
         return Ok(result);
+    }
+
+    /// <summary>
+    /// DELETE /api/orders/{id}/packages/{packageId} - Borra una bolsa Packed generada por error.
+    /// </summary>
+    [HttpDelete("{id}/packages/{packageId}")]
+    public async Task<ActionResult<List<OrderPackageDto>>> DeletePackage(int id, Guid packageId)
+    {
+        var order = await _db.Orders
+            .Include(o => o.Packages)
+            .FirstOrDefaultAsync(o => o.Id == id);
+
+        if (order == null) return NotFound("Pedido no encontrado.");
+
+        var package = order.Packages.FirstOrDefault(p => p.Id == packageId);
+        if (package == null) return NotFound("Esa bolsa no existe en este pedido.");
+
+        if (package.Status != PackageTrackingStatus.Packed)
+            return BadRequest($"La bolsa {package.PackageNumber} ya se movió (cargada o entregada) y no se puede borrar. 🥺");
+
+        _db.OrderPackages.Remove(package);
+        order.Packages.Remove(package);
+
+        var remaining = order.Packages.ToList();
+        order.TotalPackages = remaining.Count;
+        order.IsFullyPacked = remaining.Any();
+        order.IsFullyLoaded = remaining.Any() && remaining.All(p =>
+            p.Status is PackageTrackingStatus.Loaded or PackageTrackingStatus.Delivered);
+
+        await _db.SaveChangesAsync();
+
+        if (_hub != null && _tenant != null)
+        {
+            await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new
+            {
+                OrderId = order.Id,
+                Status = order.Status.ToString(),
+                UpdatedBy = "Admin"
+            });
+        }
+
+        var result = remaining
+            .OrderBy(p => p.PackageNumber)
+            .Select(p => new OrderPackageDto(p.Id, p.PackageNumber, p.QrCodeValue, p.Status.ToString(), p.CreatedAt, p.LoadedAt, p.DeliveredAt, p.ReturnedAt, p.MediaSize.ToString()))
+            .ToList();
+
+        return Ok(result);
+    }
+
+    // ═══════════════════════════════════════════
+    //  AVISOS DE PAGO POR CONFIRMAR (CLIENTA -> DUEÑA)
+    // ═══════════════════════════════════════════
+
+    [HttpGet("payment-reports/pending")]
+    public async Task<ActionResult<List<OrderPaymentReportDto>>> GetPendingPaymentReports()
+    {
+        var reports = await _db.OrderPaymentReports
+            .Include(r => r.Order).ThenInclude(o => o.Client)
+            .Include(r => r.Order).ThenInclude(o => o.Payments)
+            .Where(r => r.Status == PaymentReportStatus.Pending)
+            .OrderByDescending(r => r.CreatedAt)
+            .ToListAsync();
+
+        return Ok(reports.Select(r => new OrderPaymentReportDto(
+            r.Id, r.OrderId, r.Amount, r.Method, r.Reference, r.Notes,
+            r.ProofImageUrl, r.Status.ToString(), r.CreatedAt, r.ReviewedAt, r.RejectionReason,
+            ClientName: r.Order.Client?.Name,
+            ClientPhone: r.Order.Client?.Phone,
+            OrderTotal: r.Order.Total,
+            OrderBalanceDue: r.Order.BalanceDue
+        )).ToList());
+    }
+
+    [HttpGet("{id:int}/payment-reports")]
+    public async Task<ActionResult<List<OrderPaymentReportDto>>> GetOrderPaymentReports(int id)
+    {
+        var reports = await _db.OrderPaymentReports
+            .Where(r => r.OrderId == id)
+            .OrderByDescending(r => r.CreatedAt)
+            .Select(r => new OrderPaymentReportDto(
+                r.Id, r.OrderId, r.Amount, r.Method, r.Reference, r.Notes,
+                r.ProofImageUrl, r.Status.ToString(), r.CreatedAt, r.ReviewedAt, r.RejectionReason,
+                null, null, null, null))
+            .ToListAsync();
+
+        return Ok(reports);
+    }
+
+    [HttpPost("payment-reports/{reportId:int}/confirm")]
+    public async Task<IActionResult> ConfirmPaymentReport(int reportId)
+    {
+        var report = await _db.OrderPaymentReports
+            .Include(r => r.Order).ThenInclude(o => o.Payments)
+            .Include(r => r.Order).ThenInclude(o => o.Client)
+            .FirstOrDefaultAsync(r => r.Id == reportId);
+
+        if (report == null) return NotFound(new { message = "Aviso de pago no encontrado." });
+        if (report.Status == PaymentReportStatus.Confirmed)
+            return Ok(new { message = "Este pago ya había sido confirmado." });
+        if (report.Status == PaymentReportStatus.Rejected)
+            return BadRequest(new { message = "Este aviso de pago ya fue rechazado." });
+
+        var order = report.Order;
+        var noteParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(report.Reference)) noteParts.Add(report.Reference);
+        if (!string.IsNullOrWhiteSpace(report.Notes)) noteParts.Add(report.Notes);
+
+        var payment = new OrderPayment
+        {
+            BusinessId = order.BusinessId,
+            OrderId = order.Id,
+            Amount = report.Amount,
+            Method = report.Method,
+            Date = DateTime.UtcNow,
+            RegisteredBy = "Admin (Confirmado)",
+            Notes = noteParts.Count > 0 ? string.Join(" | ", noteParts) : "Confirmado por la vendedora"
+        };
+        _db.OrderPayments.Add(payment);
+
+        if (order.Status is Models.OrderStatus.Pending or Models.OrderStatus.Postponed)
+        {
+            order.Status = Models.OrderStatus.Confirmed;
+        }
+
+        await _db.SaveChangesAsync();
+
+        report.Status = PaymentReportStatus.Confirmed;
+        report.ReviewedAt = DateTime.UtcNow;
+        report.ReviewedBy = User.Identity?.Name ?? "Admin";
+        report.ConfirmedPaymentId = payment.Id;
+        await _db.SaveChangesAsync();
+
+        await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new
+        {
+            OrderId = order.Id,
+            Status = order.Status.ToString(),
+            ChangeType = "payment_confirmed",
+            ClientName = order.Client?.Name,
+            AmountPaid = report.Amount
+        });
+
+        await _hub.Clients.Group(SignalRGroupNames.Order(order.BusinessId, order.AccessToken)).SendAsync("DeliveryUpdate", new
+        {
+            OrderId = order.Id,
+            Status = order.Status.ToString(),
+            ChangeType = "payment_confirmed",
+            AmountPaid = report.Amount
+        });
+
+        if (order.DeliveryRouteId.HasValue)
+        {
+            var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
+            if (route != null)
+            {
+                var totalPaid = (order.Payments?.Sum(p => p.Amount) ?? 0m) + order.AdvancePayment;
+                await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("OrderDataChanged", new
+                {
+                    OrderId = order.Id,
+                    ClientName = order.Client?.Name ?? "",
+                    NewTotal = order.Total,
+                    BalanceDue = Math.Max(0m, order.Total - totalPaid),
+                    ChangeType = "payment"
+                });
+            }
+        }
+
+        try
+        {
+            await _pushService.SendNotificationToClientAsync(
+                order.ClientId,
+                "💖 ¡Pago confirmado!",
+                $"Confirmamos tu pago de ${report.Amount:N2} en tu pedido #{(order.OrderNumber > 0 ? order.OrderNumber : order.Id)}.",
+                url: $"/pedido/{order.AccessToken}",
+                tag: "payment-confirmed");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No se pudo notificar a la clienta del pago confirmado {ReportId}", reportId);
+        }
+
+        return Ok(new
+        {
+            message = "Pago confirmado y aplicado al pedido 💖",
+            paymentId = payment.Id,
+            orderId = order.Id,
+            balanceDue = order.BalanceDue
+        });
+    }
+
+    [HttpPost("payment-reports/{reportId:int}/reject")]
+    public async Task<IActionResult> RejectPaymentReport(int reportId, [FromBody] RejectPaymentReportRequest? req)
+    {
+        var report = await _db.OrderPaymentReports
+            .Include(r => r.Order)
+            .FirstOrDefaultAsync(r => r.Id == reportId);
+
+        if (report == null) return NotFound(new { message = "Aviso de pago no encontrado." });
+        if (report.Status != PaymentReportStatus.Pending)
+            return BadRequest(new { message = "Este aviso de pago ya fue revisado." });
+
+        report.Status = PaymentReportStatus.Rejected;
+        report.ReviewedAt = DateTime.UtcNow;
+        report.ReviewedBy = User.Identity?.Name ?? "Admin";
+        report.RejectionReason = string.IsNullOrWhiteSpace(req?.Reason)
+            ? "No se reflejó el pago en la cuenta. Por favor verifica tu comprobante."
+            : req.Reason.Trim();
+
+        await _db.SaveChangesAsync();
+
+        await _hub.Clients.Group(SignalRGroupNames.Order(report.Order.BusinessId, report.Order.AccessToken)).SendAsync("DeliveryUpdate", new
+        {
+            OrderId = report.OrderId,
+            ChangeType = "payment_rejected"
+        });
+
+        try
+        {
+            await _pushService.SendNotificationToClientAsync(
+                report.Order.ClientId,
+                "⚠️ Revisa tu comprobante de pago",
+                report.RejectionReason,
+                url: $"/pedido/{report.Order.AccessToken}",
+                tag: "payment-rejected");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No se pudo notificar a la clienta del rechazo de pago {ReportId}", reportId);
+        }
+
+        return Ok(new { message = "Aviso de pago rechazado." });
     }
 
     /// <summary>Convierte el formato opcional del request; null = Shipping4x6 (default).</summary>

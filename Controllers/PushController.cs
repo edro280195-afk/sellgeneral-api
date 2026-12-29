@@ -174,6 +174,7 @@ public class PushController : ControllerBase
                 Auth = req.Keys.Auth,
                 Role = role,
                 ClientId = owner.ClientId,
+                AccountId = owner.AccountId,
                 DriverRouteToken = owner.DriverRouteToken,
                 LastUsedAt = DateTime.UtcNow
             });
@@ -193,6 +194,7 @@ public class PushController : ControllerBase
             existing.BusinessId = owner.BusinessId;
             existing.Role = role;
             existing.ClientId = owner.ClientId;
+            existing.AccountId = owner.AccountId;
             existing.DriverRouteToken = owner.DriverRouteToken;
         }
 
@@ -304,6 +306,7 @@ public class PushController : ControllerBase
         int BusinessId,
         int? ClientId = null,
         string? DriverRouteToken = null,
+        int? AccountId = null,
         IActionResult? Error = null);
 
     private async Task<SubscriptionOwner> ResolveSubscriptionOwnerAsync(
@@ -317,6 +320,16 @@ public class PushController : ControllerBase
                     return admin.Error is not null
                         ? new SubscriptionOwner(0, Error: admin.Error)
                         : new SubscriptionOwner(admin.BusinessId);
+                }
+
+            case "buyer":
+                {
+                    if (!_currentAccount.IsAuthenticated || _currentAccount.AccountId is not int accountId)
+                    {
+                        return new SubscriptionOwner(0, Error: Unauthorized(new { message = "Inicia sesión en Mis Compras para activar las notificaciones de todas tus tiendas." }));
+                    }
+
+                    return new SubscriptionOwner(BusinessId: 1, AccountId: accountId);
                 }
 
             case "driver":
@@ -480,7 +493,7 @@ public class PushController : ControllerBase
             req.Keys.P256dh.Length > 512 ||
             req.Keys.Auth.Length > 512)
             return BadRequest("Llaves push invalidas.");
-        if (!IsAllowedRole(req.Role, "client", "driver", "admin"))
+        if (!IsAllowedRole(req.Role, "client", "buyer", "driver", "admin"))
             return BadRequest("Role invalido.");
         if (req.DriverRouteToken is { Length: > 128 })
             return BadRequest("DriverRouteToken demasiado largo.");

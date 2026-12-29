@@ -36,6 +36,7 @@ public class AppDbContext : DbContext
     public DbSet<Membership> Memberships => Set<Membership>();
     public DbSet<Client> Clients => Set<Client>();
     public DbSet<Order> Orders => Set<Order>();
+    public DbSet<OrderConsolidation> OrderConsolidations => Set<OrderConsolidation>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<DeliveryRoute> DeliveryRoutes => Set<DeliveryRoute>();
     public DbSet<Delivery> Deliveries => Set<Delivery>();
@@ -61,6 +62,8 @@ public class AppDbContext : DbContext
     public DbSet<PayoutAccount> PayoutAccounts => Set<PayoutAccount>();
     public DbSet<SalesPeriod> SalesPeriods => Set<SalesPeriod>();
     public DbSet<OrderPackage> OrderPackages => Set<OrderPackage>();
+    public DbSet<OrderReminder> OrderReminders => Set<OrderReminder>();
+    public DbSet<OrderPaymentReport> OrderPaymentReports => Set<OrderPaymentReport>();
     public DbSet<FcmToken> FcmTokens => Set<FcmToken>();
     public DbSet<OrderRating> OrderRatings => Set<OrderRating>();
 
@@ -331,6 +334,17 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Order>()
             .HasIndex(o => o.MergedIntoOrderId);
 
+        modelBuilder.Entity<OrderConsolidation>(entity =>
+        {
+            entity.HasIndex(consolidation => new { consolidation.BusinessId, consolidation.CreatedAtUtc })
+                .HasDatabaseName("IX_OrderConsolidations_BusinessId_CreatedAtUtc");
+
+            entity.HasMany(consolidation => consolidation.Orders)
+                .WithOne(order => order.OrderConsolidation)
+                .HasForeignKey(order => order.OrderConsolidationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<OrderMergeAudit>(entity =>
         {
             entity.HasIndex(a => a.SourceOrderId);
@@ -398,6 +412,26 @@ public class AppDbContext : DbContext
         {
             entity.HasIndex(p => p.QrCodeValue).IsUnique();
             entity.HasIndex(p => p.OrderId); // Útil cuando pidas "Todas las bolsas de la orden X"
+        });
+
+        modelBuilder.Entity<OrderReminder>(entity =>
+        {
+            entity.HasIndex(r => r.OrderId).IsUnique();
+            entity.HasIndex(r => new { r.SentAt, r.RemindAt });
+            entity.HasOne(r => r.Order)
+                  .WithMany()
+                  .HasForeignKey(r => r.OrderId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrderPaymentReport>(entity =>
+        {
+            entity.HasIndex(r => r.OrderId);
+            entity.HasIndex(r => new { r.BusinessId, r.Status, r.CreatedAt });
+            entity.HasOne(r => r.Order)
+                  .WithMany(o => o.PaymentReports)
+                  .HasForeignKey(r => r.OrderId)
+                  .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<InventoryBox>(entity =>
@@ -634,6 +668,9 @@ public class AppDbContext : DbContext
 
             entity.HasIndex(e => new { e.Role, e.DriverRouteToken })
                   .HasDatabaseName("IX_PushSub_Role_DriverToken");
+
+            entity.HasIndex(e => new { e.Role, e.AccountId })
+                  .HasDatabaseName("IX_PushSub_Role_AccountId");
 
             entity.Property(e => e.Role)
                   .HasDefaultValue("client");

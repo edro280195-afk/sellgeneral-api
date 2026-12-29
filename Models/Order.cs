@@ -25,6 +25,13 @@ public class Order : ITenantOwned
     [ForeignKey(nameof(DeliveryRouteId))]
     public DeliveryRoute? DeliveryRoute { get; set; }
 
+    /// <summary>Bolsa logística que reúne varios pedidos sin mezclar sus cuentas.</summary>
+    public int? OrderConsolidationId { get; set; }
+    public OrderConsolidation? OrderConsolidation { get; set; }
+    public int? ConsolidationOwnerClientId { get; set; }
+    [MaxLength(200)]
+    public string? ConsolidationOwnerNameSnapshot { get; set; }
+
     public int? SalesPeriodId { get; set; }
     [ForeignKey(nameof(SalesPeriodId))]
     public virtual SalesPeriod? SalesPeriod { get; set; }
@@ -70,6 +77,13 @@ public class Order : ITenantOwned
     public string? DeliveryInstructions { get; set; }
 
     public int? TotalPackages { get; set; }
+    public bool PackagesConfirmed { get; set; }
+    public DateTime? PackagesReminderSentAt { get; set; }
+    public bool IsOpenDate { get; set; }
+    public bool DeliveredWithoutPayment { get; set; }
+    [MaxLength(500)]
+    public string? UnpaidDeliveryReason { get; set; }
+    public DateTime? DeliveredWithoutPaymentAt { get; set; }
     public bool IsFullyPacked { get; set; }
     public bool IsFullyLoaded { get; set; }
 
@@ -84,6 +98,7 @@ public class Order : ITenantOwned
 
     public ICollection<OrderPayment> Payments { get; set; } = new List<OrderPayment>();
     public ICollection<OrderPackage> Packages { get; set; } = new List<OrderPackage>();
+    public ICollection<OrderPaymentReport> PaymentReports { get; set; } = new List<OrderPaymentReport>();
 
     /// <summary>
     /// Cuando este pedido se fusionó DENTRO de otro (ver OrdersController.MergeOrders),

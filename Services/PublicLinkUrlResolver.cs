@@ -9,6 +9,27 @@ public static class PublicLinkUrlResolver
     public const string PlatformBaseUrl = "https://app.nenisapp.com";
 
     /// <summary>
+    /// Construye la base compartida de enlaces de una tienda, por ejemplo
+    /// https://app.nenisapp.com/mi-tienda. El slug identifica la tienda en la
+    /// URL; los tokens de pedido, tanda o ruta siguen identificando el recurso.
+    /// El host siempre es el de la plataforma y no depende de FrontendUrl del negocio.
+    /// </summary>
+    public static string ResolveTenantBaseUrl(Business? business, IConfiguration? configuration = null)
+    {
+        var origin = Resolve(null, configuration);
+        if (business is null)
+        {
+            return origin;
+        }
+
+        var slug = string.IsNullOrWhiteSpace(business.Slug)
+            ? $"tienda-{business.Id}"
+            : business.Slug.Trim();
+
+        return $"{origin}/{Uri.EscapeDataString(slug)}";
+    }
+
+    /// <summary>
     /// Usa el dominio configurado para el negocio. Si no existe o conserva el
     /// dominio anterior de Regi Bazar, usa el host público de Neni's App.
     /// </summary>

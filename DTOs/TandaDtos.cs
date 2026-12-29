@@ -99,6 +99,14 @@ public class CreateTandaProductDto
     public string Name { get; set; } = string.Empty;
 
     public decimal BasePrice { get; set; } = 0;
+
+    public decimal? CashPrice { get; set; }
+}
+
+public class UpdateTandaProductPriceDto
+{
+    public decimal? BasePrice { get; set; }
+    public decimal? CashPrice { get; set; }
 }
 
 public class TandaViewDto
@@ -111,6 +119,7 @@ public class TandaViewDto
     public DateTime StartDate { get; set; }
     public int CurrentWeek { get; set; }
     public string? MercadoPagoPublicKey { get; set; }
+    public List<PublicPayoutAccountDto> PaymentAccounts { get; set; } = new();
     public List<TandaParticipantViewDto> Participants { get; set; } = new();
 }
 
@@ -198,6 +207,7 @@ public class TandaProductDto
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public decimal BasePrice { get; set; }
+    public decimal? CashPrice { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
 }
