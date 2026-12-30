@@ -273,6 +273,74 @@ public class LabelingFoundationTests
             version.VersionNumber == originalDraft.VersionNumber && version.Status == "Published");
     }
 
+    [Theory]
+    [InlineData(LabelTemplateKind.OrderPackage, 50, 30)]
+    [InlineData(LabelTemplateKind.OrderPackage, 80, 50)]
+    [InlineData(LabelTemplateKind.OrderPackage, 100, 75)]
+    [InlineData(LabelTemplateKind.OrderPackage, 100, 100)]
+    [InlineData(LabelTemplateKind.OrderPackage, 105, 148)]
+    [InlineData(LabelTemplateKind.InventoryBox, 60, 40)]
+    [InlineData(LabelTemplateKind.InventoryItem, 40, 20)]
+    [InlineData(LabelTemplateKind.InventoryItem, 50, 30)]
+    public void CustomMediaSize_DefaultDesignsAcrossVariousSizes_AreValid(
+        LabelTemplateKind kind,
+        double widthMm,
+        double heightMm)
+    {
+        var design = LabelTemplateDesignFactory.CreateDefaultDesign(kind, LabelMediaSize.Custom, widthMm, heightMm);
+        var result = _validator.Validate(design, kind, LabelMediaSize.Custom);
+
+        Assert.True(result.IsValid, string.Join(" | ", result.Errors));
+        var (extractedW, extractedH) = LabelTemplateProfilePolicy.ExtractCanvasDimensions(design, LabelMediaSize.Custom);
+        Assert.Equal(widthMm, extractedW);
+        Assert.Equal(heightMm, extractedH);
+    }
+
+    [Fact]
+    public async Task CustomTemplate_CreateListRenameAndCreatePrintJobByTemplateId_WorksEndToEnd()
+    {
+        await using var db = TestDbContextFactory.Create();
+        var templateController = CreateTemplateController(db);
+
+        var createdResp = await templateController.Create(
+            new CreateLabelTemplateRequest(
+                "Térmica 80x50 Local",
+                "Para entregas locales rápidas",
+                "OrderPackage",
+                "Custom",
+                WidthMm: 80,
+                HeightMm: 50,
+                SetAsDefault: true),
+            CancellationToken.None);
+        var created = Assert.IsType<LabelTemplateEditorDto>(Assert.IsType<CreatedAtActionResult>(createdResp.Result).Value);
+        Assert.Equal("Custom", created.MediaSize);
+        Assert.True(created.IsDefault);
+        Assert.NotNull(created.PublishedVersion);
+
+        var listResp = await templateController.List("OrderPackage", CancellationToken.None);
+        var list = Assert.IsType<List<LabelTemplateSummaryDto>>(Assert.IsType<OkObjectResult>(listResp.Result).Value);
+        var summary = Assert.Single(list);
+        Assert.Equal(80, summary.WidthMm);
+        Assert.Equal(50, summary.HeightMm);
+
+        var renamedResp = await templateController.UpdateMeta(
+            created.Id,
+            new UpdateLabelTemplateMetaRequest("Etiqueta 80x50 Boutique", "Actualizada"),
+            CancellationToken.None);
+        var renamed = Assert.IsType<LabelTemplateEditorDto>(Assert.IsType<OkObjectResult>(renamedResp.Result).Value);
+        Assert.Equal("Etiqueta 80x50 Boutique", renamed.Name);
+
+        var (jobController, package) = await SeedJobFixtureAsync(db);
+        var jobResp = await jobController.Create(
+            new CreateLabelPrintJobRequest([package.Id], "Custom", Copies: 2, Output: "PdfExport", TemplateId: created.Id),
+            CancellationToken.None);
+        var job = Assert.IsType<LabelPrintJobDto>(Assert.IsType<CreatedAtActionResult>(jobResp.Result).Value);
+        Assert.Equal("Custom", job.MediaSize);
+        Assert.Equal(2, job.Copies);
+        Assert.Contains("\"widthMm\":80", job.TemplateVersion.DesignJson, StringComparison.Ordinal);
+        Assert.Contains("\"heightMm\":50", job.TemplateVersion.DesignJson, StringComparison.Ordinal);
+    }
+
     private LabelPrintJobsController CreateController(AppDbContext db)
     {
         var controller = new LabelPrintJobsController(

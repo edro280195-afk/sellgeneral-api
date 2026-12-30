@@ -28,7 +28,13 @@ public sealed record TransferInventoryItemsDto(Guid SourceBoxId, Guid Destinatio
 public sealed record InventoryBarcodeMatchDto(Guid BoxId, string BoxCode, string BoxName, string? Location, Guid ItemId, string ItemName, string? Variant, string? Barcode, string ScannableCode, int Quantity);
 public sealed record InventoryCountItemDto(Guid InventoryItemId, [Range(0, int.MaxValue)] int ActualQuantity);
 public sealed record CompleteInventoryCountDto([Required, MinLength(1)] List<InventoryCountItemDto> Items, [MaxLength(300)] string? Note);
-public sealed record CreateInventoryLabelPrintDto(string Kind, Guid TargetId, string MediaSize, int Copies = 1, string Output = "SystemPrint");
+public sealed record CreateInventoryLabelPrintDto(
+    string Kind,
+    Guid TargetId,
+    string MediaSize,
+    int Copies = 1,
+    string Output = "SystemPrint",
+    Guid? TemplateId = null);
 /// <summary>
 /// <paramref name="Output"/> es opcional: al crear el trabajo la app todavía no
 /// sabe si va a imprimir directo por Bluetooth o caer al selector del sistema

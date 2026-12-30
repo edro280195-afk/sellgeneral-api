@@ -4,7 +4,8 @@ public sealed record CreateLabelPrintJobRequest(
     List<Guid> PackageIds,
     string MediaSize,
     int Copies = 1,
-    string Output = "SystemPrint");
+    string Output = "SystemPrint",
+    Guid? TemplateId = null);
 
 /// <summary>
 /// <paramref name="Output"/> es opcional: al crear el trabajo la app todavía no
@@ -104,6 +105,33 @@ public sealed record LabelTemplateEditorDto(
     List<LabelTemplateVersionHistoryDto> History);
 
 public sealed record SaveLabelTemplateDraftRequest(string DesignJson, int ExpectedRevision);
+
+public sealed record LabelTemplateSummaryDto(
+    Guid Id,
+    string Name,
+    string? Description,
+    string Kind,
+    string MediaSize,
+    double WidthMm,
+    double HeightMm,
+    bool IsDefault,
+    Guid? PublishedVersionId,
+    int? PublishedVersionNumber,
+    DateTime UpdatedAt);
+
+public sealed record CreateLabelTemplateRequest(
+    string Name,
+    string? Description,
+    string Kind,
+    string MediaSize,
+    double? WidthMm = null,
+    double? HeightMm = null,
+    string? DesignJson = null,
+    bool SetAsDefault = false);
+
+public sealed record UpdateLabelTemplateMetaRequest(
+    string Name,
+    string? Description = null);
 
 public sealed record LabelAssetDto(
     Guid Id,

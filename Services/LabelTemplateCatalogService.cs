@@ -117,6 +117,7 @@ public sealed class LabelTemplateCatalogService(AppDbContext db)
         LabelTemplateKind.InventoryBox => "Caja de bodega inicial",
         LabelTemplateKind.InventoryItem => "Artículo de bodega inicial",
         LabelTemplateKind.OrderPackage when mediaSize == LabelMediaSize.Shipping4x6 => "Bolsa 4 × 6 inicial",
+        LabelTemplateKind.OrderPackage when mediaSize == LabelMediaSize.Custom => "Bolsa personalizada inicial",
         LabelTemplateKind.OrderPackage => "Bolsa cuadrada inicial",
         _ => "Etiqueta inicial"
     };

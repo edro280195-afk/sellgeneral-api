@@ -422,9 +422,15 @@ public sealed class InventoryController(
         {
             return BadRequest(new { message = "El tipo de etiqueta de bodega no es válido." });
         }
-        if (!Enum.TryParse<LabelMediaSize>(request.MediaSize, true, out var mediaSize) || !Enum.IsDefined(mediaSize))
+        LabelMediaSize mediaSize = LabelMediaSize.Square50x50;
+        if (!request.TemplateId.HasValue && (!Enum.TryParse<LabelMediaSize>(request.MediaSize, true, out mediaSize) || !Enum.IsDefined(mediaSize)))
         {
             return BadRequest(new { message = "El formato de etiqueta no es válido." });
+        }
+        if (request.TemplateId.HasValue && !string.IsNullOrWhiteSpace(request.MediaSize) &&
+            Enum.TryParse<LabelMediaSize>(request.MediaSize, true, out var reqMedia) && Enum.IsDefined(reqMedia))
+        {
+            mediaSize = reqMedia;
         }
         if (!Enum.TryParse<LabelPrintOutput>(request.Output, true, out var output) || !Enum.IsDefined(output))
         {
@@ -441,7 +447,26 @@ public sealed class InventoryController(
             return NotFound(new { message = "No encontramos el elemento de bodega que quieres etiquetar." });
         }
         var requestedBy = CurrentUserName();
-        var template = await templateCatalog.GetOrCreateDefaultTemplateAsync(kind, mediaSize, requestedBy, cancellationToken);
+        LabelTemplate? template;
+        if (request.TemplateId.HasValue)
+        {
+            template = await db.LabelTemplates
+                .AsNoTracking()
+                .SingleOrDefaultAsync(current =>
+                    current.Id == request.TemplateId.Value &&
+                    !current.IsArchived &&
+                    current.Kind == kind,
+                    cancellationToken);
+            if (template is null)
+            {
+                return NotFound(new { message = "No encontramos la plantilla seleccionada." });
+            }
+            mediaSize = template.MediaSize;
+        }
+        else
+        {
+            template = await templateCatalog.GetOrCreateDefaultTemplateAsync(kind, mediaSize, requestedBy, cancellationToken);
+        }
         if (template.PublishedVersionId is not Guid versionId)
         {
             return Conflict(new { message = "La plantilla predeterminada no tiene una versión publicada." });
@@ -566,12 +591,15 @@ public sealed class InventoryController(
         if (kind == LabelTemplateKind.InventoryBox)
         {
             var box = await db.InventoryBoxes.AsNoTracking()
+                .Include(current => current.Items)
                 .SingleOrDefaultAsync(current => current.Id == targetId && !current.IsArchived, cancellationToken);
             if (box is null) return null;
             data["box.code"] = box.Code;
             data["box.name"] = box.Name;
             data["box.location"] = box.Location ?? string.Empty;
             data["box.nfcUrl"] = $"{_inventoryLinkBaseUrl}/caja/{box.BusinessId}/{box.NfcToken}";
+            data["box.articleTypes"] = box.Items.Count(item => item.Quantity > 0).ToString();
+            data["box.totalUnits"] = box.Items.Sum(item => item.Quantity).ToString();
             return data;
         }
         var item = await db.InventoryItems.AsNoTracking().Include(current => current.InventoryBox)
@@ -581,7 +609,12 @@ public sealed class InventoryController(
         data["item.name"] = item.Name;
         data["item.variant"] = item.Variant ?? string.Empty;
         data["item.scannableCode"] = scannableCode;
-        data["item.barcode"] = scannableCode;
+        data["item.barcode"] = item.Barcode ?? scannableCode;
+        data["item.labelCode"] = item.LabelCode;
+        data["item.quantity"] = item.Quantity.ToString();
+        data["item.boxCode"] = item.InventoryBox.Code;
+        data["item.boxName"] = item.InventoryBox.Name;
+        data["item.location"] = item.InventoryBox.Location ?? string.Empty;
         return data;
     }
 

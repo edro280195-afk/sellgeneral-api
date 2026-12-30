@@ -30,6 +30,286 @@ public sealed class LabelTemplatesController(
         "image/png", "image/jpeg", "image/jpg", "image/webp"
     };
 
+    [HttpGet]
+    public async Task<ActionResult<List<LabelTemplateSummaryDto>>> List(
+        [FromQuery] string? kind = null,
+        CancellationToken cancellationToken = default)
+    {
+        LabelTemplateKind? parsedKind = null;
+        if (!string.IsNullOrWhiteSpace(kind))
+        {
+            if (!Enum.TryParse<LabelTemplateKind>(kind, ignoreCase: true, out var k) || !Enum.IsDefined(k))
+            {
+                return BadRequest(new { message = "El tipo de etiqueta no es válido." });
+            }
+            parsedKind = k;
+        }
+
+        var query = db.LabelTemplates
+            .AsNoTracking()
+            .Include(t => t.PublishedVersion)
+            .Include(t => t.Versions)
+            .Where(t => !t.IsArchived);
+
+        if (parsedKind.HasValue)
+        {
+            query = query.Where(t => t.Kind == parsedKind.Value);
+        }
+
+        var list = await query
+            .OrderByDescending(t => t.IsDefault)
+            .ThenByDescending(t => t.UpdatedAt)
+            .ToListAsync(cancellationToken);
+
+        return Ok(list.Select(MapSummary).ToList());
+    }
+
+    [HttpGet("{id:guid}")]
+    public async Task<ActionResult<LabelTemplateEditorDto>> GetById(Guid id, CancellationToken cancellationToken)
+    {
+        var template = await LoadTemplateAsync(id, cancellationToken);
+        if (template is null)
+        {
+            return NotFound(new { message = "No encontramos esta plantilla." });
+        }
+        return Ok(MapTemplate(template));
+    }
+
+    [HttpPost]
+    public async Task<ActionResult<LabelTemplateEditorDto>> Create(
+        [FromBody] CreateLabelTemplateRequest request,
+        CancellationToken cancellationToken)
+    {
+        var name = (request.Name ?? string.Empty).Trim();
+        if (name.Length is < 2 or > 120)
+        {
+            return BadRequest(new { message = "El nombre de la plantilla debe tener entre 2 y 120 caracteres." });
+        }
+        if (!Enum.TryParse<LabelTemplateKind>(request.Kind, ignoreCase: true, out var parsedKind) || !Enum.IsDefined(parsedKind))
+        {
+            return BadRequest(new { message = "El tipo de etiqueta no es válido." });
+        }
+        if (!TryParseMediaSize(request.MediaSize, out var parsedMediaSize))
+        {
+            return BadRequest(new { message = "El formato de etiqueta no es válido." });
+        }
+
+        var nameExists = await db.LabelTemplates
+            .AsNoTracking()
+            .AnyAsync(t => !t.IsArchived && t.Name.ToLower() == name.ToLower(), cancellationToken);
+        if (nameExists)
+        {
+            return Conflict(new { message = "Ya existe una plantilla con ese nombre. Elige otro nombre." });
+        }
+
+        string designJson;
+        if (!string.IsNullOrWhiteSpace(request.DesignJson))
+        {
+            designJson = request.DesignJson;
+        }
+        else
+        {
+            if (parsedMediaSize == LabelMediaSize.Custom &&
+                request.WidthMm.HasValue && request.HeightMm.HasValue &&
+                !LabelTemplateProfilePolicy.IsValidCustomDimensions(request.WidthMm.Value, request.HeightMm.Value))
+            {
+                return BadRequest(new
+                {
+                    message = $"Las medidas personalizadas deben estar entre {LabelTemplateProfilePolicy.MinCustomWidthMm:0}×{LabelTemplateProfilePolicy.MinCustomHeightMm:0} mm y {LabelTemplateProfilePolicy.MaxCustomWidthMm:0}×{LabelTemplateProfilePolicy.MaxCustomHeightMm:0} mm."
+                });
+            }
+            designJson = LabelTemplateDesignFactory.CreateDefaultDesign(parsedKind, parsedMediaSize, request.WidthMm, request.HeightMm);
+        }
+
+        var validation = designValidator.Validate(designJson, parsedKind, parsedMediaSize);
+        if (!validation.IsValid)
+        {
+            return BadRequest(new { message = "El diseño inicial no es válido.", errors = validation.Errors, warnings = validation.Warnings });
+        }
+        var missingAssets = await GetMissingAssetIdsAsync(validation.AssetIds, cancellationToken);
+        if (missingAssets.Count > 0)
+        {
+            return BadRequest(new { message = "La plantilla usa una imagen que ya no está disponible.", assetIds = missingAssets });
+        }
+
+        var now = DateTime.UtcNow;
+        var userName = CurrentUserName();
+        var published = new LabelTemplateVersion
+        {
+            VersionNumber = 1,
+            Status = LabelTemplateVersionStatus.Published,
+            DesignJson = designJson,
+            Revision = 1,
+            CreatedBy = userName,
+            PublishedBy = userName,
+            CreatedAt = now,
+            PublishedAt = now
+        };
+        var draft = new LabelTemplateVersion
+        {
+            VersionNumber = 2,
+            Status = LabelTemplateVersionStatus.Draft,
+            DesignJson = designJson,
+            Revision = 1,
+            CreatedBy = userName,
+            CreatedAt = now
+        };
+
+        var hasExistingDefault = await db.LabelTemplates
+            .AsNoTracking()
+            .AnyAsync(t => !t.IsArchived && t.Kind == parsedKind && t.MediaSize == parsedMediaSize && t.IsDefault, cancellationToken);
+        var shouldBeDefault = request.SetAsDefault || !hasExistingDefault;
+
+        if (shouldBeDefault && hasExistingDefault)
+        {
+            var prevDefaults = await db.LabelTemplates
+                .Where(t => !t.IsArchived && t.Kind == parsedKind && t.MediaSize == parsedMediaSize && t.IsDefault)
+                .ToListAsync(cancellationToken);
+            foreach (var prev in prevDefaults)
+            {
+                prev.IsDefault = false;
+                prev.UpdatedAt = now;
+            }
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        var template = new LabelTemplate
+        {
+            Name = name,
+            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim()[..Math.Min(request.Description.Trim().Length, 400)],
+            Kind = parsedKind,
+            MediaSize = parsedMediaSize,
+            IsDefault = shouldBeDefault,
+            CreatedBy = userName,
+            UpdatedBy = userName,
+            CreatedAt = now,
+            UpdatedAt = now,
+            Versions = [published, draft]
+        };
+        db.LabelTemplates.Add(template);
+        await db.SaveChangesAsync(cancellationToken);
+        template.PublishedVersionId = published.Id;
+        await db.SaveChangesAsync(cancellationToken);
+
+        var loaded = await LoadTemplateAsync(template.Id, cancellationToken);
+        return CreatedAtAction(nameof(GetById), new { id = template.Id }, MapTemplate(loaded!));
+    }
+
+    [HttpPut("{id:guid}/meta")]
+    public async Task<ActionResult<LabelTemplateEditorDto>> UpdateMeta(
+        Guid id,
+        [FromBody] UpdateLabelTemplateMetaRequest request,
+        CancellationToken cancellationToken)
+    {
+        var template = await LoadTemplateAsync(id, cancellationToken);
+        if (template is null)
+        {
+            return NotFound(new { message = "No encontramos esta plantilla." });
+        }
+        var name = (request.Name ?? string.Empty).Trim();
+        if (name.Length is < 2 or > 120)
+        {
+            return BadRequest(new { message = "El nombre de la plantilla debe tener entre 2 y 120 caracteres." });
+        }
+        var duplicate = await db.LabelTemplates
+            .AsNoTracking()
+            .AnyAsync(t => t.Id != id && !t.IsArchived && t.Name.ToLower() == name.ToLower(), cancellationToken);
+        if (duplicate)
+        {
+            return Conflict(new { message = "Ya existe otra plantilla con ese nombre." });
+        }
+
+        template.Name = name;
+        template.Description = string.IsNullOrWhiteSpace(request.Description)
+            ? null
+            : request.Description.Trim()[..Math.Min(request.Description.Trim().Length, 400)];
+        template.UpdatedAt = DateTime.UtcNow;
+        template.UpdatedBy = CurrentUserName();
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(MapTemplate(template));
+    }
+
+    [HttpPost("{id:guid}/set-default")]
+    public async Task<ActionResult<LabelTemplateEditorDto>> SetAsDefault(Guid id, CancellationToken cancellationToken)
+    {
+        var template = await LoadTemplateAsync(id, cancellationToken);
+        if (template is null)
+        {
+            return NotFound(new { message = "No encontramos esta plantilla." });
+        }
+        if (template.PublishedVersionId is null)
+        {
+            return Conflict(new { message = "Publica primero una versión antes de marcarla como predeterminada." });
+        }
+
+        var now = DateTime.UtcNow;
+        var prevDefaults = await db.LabelTemplates
+            .Where(t => t.Id != id && !t.IsArchived && t.Kind == template.Kind && t.MediaSize == template.MediaSize && t.IsDefault)
+            .ToListAsync(cancellationToken);
+        if (prevDefaults.Count > 0)
+        {
+            foreach (var prev in prevDefaults)
+            {
+                prev.IsDefault = false;
+                prev.UpdatedAt = now;
+            }
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        template.IsDefault = true;
+        template.UpdatedAt = now;
+        template.UpdatedBy = CurrentUserName();
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(MapTemplate(template));
+    }
+
+    [HttpPost("{id:guid}/restore/{versionId:guid}")]
+    public async Task<ActionResult<LabelTemplateEditorDto>> RestoreVersion(
+        Guid id,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        var template = await LoadTemplateAsync(id, cancellationToken);
+        if (template is null)
+        {
+            return NotFound(new { message = "No encontramos esta plantilla." });
+        }
+        var draft = GetDraft(template);
+        var source = template.Versions.SingleOrDefault(v => v.Id == versionId);
+        if (draft is null || source is null)
+        {
+            return NotFound(new { message = "No encontramos esa versión de la plantilla." });
+        }
+
+        draft.DesignJson = source.DesignJson;
+        draft.Revision++;
+        template.UpdatedAt = DateTime.UtcNow;
+        template.UpdatedBy = CurrentUserName();
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(MapTemplate(template));
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Archive(Guid id, CancellationToken cancellationToken)
+    {
+        var template = await LoadTemplateAsync(id, cancellationToken);
+        if (template is null)
+        {
+            return NotFound(new { message = "No encontramos esta plantilla." });
+        }
+        if (template.IsDefault)
+        {
+            return Conflict(new { message = "Marca otra plantilla como predeterminada antes de archivar ésta." });
+        }
+
+        template.IsArchived = true;
+        template.ArchivedAt = DateTime.UtcNow;
+        template.UpdatedAt = template.ArchivedAt.Value;
+        template.UpdatedBy = CurrentUserName();
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
     [HttpGet("default")]
     public async Task<ActionResult<LabelTemplateEditorDto>> GetDefault(
         [FromQuery] string kind,
@@ -300,6 +580,25 @@ public sealed class LabelTemplatesController(
         .Where(version => version.Status == LabelTemplateVersionStatus.Draft)
         .OrderByDescending(version => version.VersionNumber)
         .FirstOrDefault();
+
+    private static LabelTemplateSummaryDto MapSummary(LabelTemplate template)
+    {
+        var draft = GetDraft(template);
+        var activeJson = template.PublishedVersion?.DesignJson ?? draft?.DesignJson;
+        var (widthMm, heightMm) = LabelTemplateProfilePolicy.ExtractCanvasDimensions(activeJson, template.MediaSize);
+        return new(
+            template.Id,
+            template.Name,
+            template.Description,
+            template.Kind.ToString(),
+            template.MediaSize.ToString(),
+            widthMm,
+            heightMm,
+            template.IsDefault,
+            template.PublishedVersionId,
+            template.PublishedVersion?.VersionNumber,
+            template.UpdatedAt);
+    }
 
     private static LabelTemplateEditorDto MapTemplate(LabelTemplate template)
     {

@@ -35,9 +35,14 @@ public sealed class LabelPrintJobsController(
         [FromBody] CreateLabelPrintJobRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryParseMediaSize(request.MediaSize, out var mediaSize))
+        LabelMediaSize mediaSize = LabelMediaSize.Shipping4x6;
+        if (!request.TemplateId.HasValue && !TryParseMediaSize(request.MediaSize, out mediaSize))
         {
             return BadRequest(new { message = "El formato de etiqueta no es válido." });
+        }
+        if (request.TemplateId.HasValue && !string.IsNullOrWhiteSpace(request.MediaSize) && TryParseMediaSize(request.MediaSize, out var parsedFromReq))
+        {
+            mediaSize = parsedFromReq;
         }
         if (!TryParseOutput(request.Output, out var output))
         {
@@ -82,11 +87,31 @@ public sealed class LabelPrintJobsController(
         }
 
         var requestedBy = CurrentUserName();
-        var template = await templateCatalog.GetOrCreateDefaultOrderPackageTemplateAsync(mediaSize, requestedBy, cancellationToken);
+        LabelTemplate? template;
+        if (request.TemplateId.HasValue)
+        {
+            template = await db.LabelTemplates
+                .Include(current => current.PublishedVersion)
+                .SingleOrDefaultAsync(current =>
+                    current.Id == request.TemplateId.Value &&
+                    !current.IsArchived &&
+                    current.Kind == LabelTemplateKind.OrderPackage,
+                    cancellationToken);
+            if (template is null)
+            {
+                return NotFound(new { message = "No encontramos la plantilla de etiqueta seleccionada." });
+            }
+            mediaSize = template.MediaSize;
+        }
+        else
+        {
+            template = await templateCatalog.GetOrCreateDefaultOrderPackageTemplateAsync(mediaSize, requestedBy, cancellationToken);
+        }
+
         var version = template.PublishedVersion;
         if (version is null)
         {
-            return Conflict(new { message = "La plantilla predeterminada no tiene una versión publicada." });
+            return Conflict(new { message = "La plantilla seleccionada no tiene una versión publicada." });
         }
         var validation = designValidator.Validate(version.DesignJson, template.Kind, template.MediaSize);
         if (!validation.IsValid)

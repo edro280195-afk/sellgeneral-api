@@ -58,12 +58,32 @@ public sealed partial class LabelTemplateDesignValidator : ILabelTemplateDesignV
                 errors.Add("La versión del esquema de etiqueta no es compatible.");
             }
 
-            var (canvasWidth, canvasHeight) = LabelTemplateProfilePolicy.GetDimensions(mediaSize);
+            double canvasWidth;
+            double canvasHeight;
             if (!root.TryGetProperty("canvas", out var canvas) || canvas.ValueKind != JsonValueKind.Object ||
-                !TryDouble(canvas, "widthMm", out var width) || !TryDouble(canvas, "heightMm", out var height) ||
-                Math.Abs(width - canvasWidth) > Tolerance || Math.Abs(height - canvasHeight) > Tolerance)
+                !TryDouble(canvas, "widthMm", out var width) || !TryDouble(canvas, "heightMm", out var height))
             {
-                errors.Add($"El lienzo debe medir {canvasWidth:0.##} × {canvasHeight:0.##} mm para este formato.");
+                errors.Add("El lienzo debe declarar su ancho y alto en milímetros.");
+                return new(errors, warnings, assets);
+            }
+
+            if (mediaSize == LabelMediaSize.Custom)
+            {
+                if (!LabelTemplateProfilePolicy.IsValidCustomDimensions(width, height))
+                {
+                    errors.Add($"Las medidas personalizadas deben estar entre {LabelTemplateProfilePolicy.MinCustomWidthMm:0}×{LabelTemplateProfilePolicy.MinCustomHeightMm:0} mm y {LabelTemplateProfilePolicy.MaxCustomWidthMm:0}×{LabelTemplateProfilePolicy.MaxCustomHeightMm:0} mm.");
+                    return new(errors, warnings, assets);
+                }
+                canvasWidth = width;
+                canvasHeight = height;
+            }
+            else
+            {
+                (canvasWidth, canvasHeight) = LabelTemplateProfilePolicy.GetDimensions(mediaSize);
+                if (Math.Abs(width - canvasWidth) > Tolerance || Math.Abs(height - canvasHeight) > Tolerance)
+                {
+                    errors.Add($"El lienzo debe medir {canvasWidth:0.##} × {canvasHeight:0.##} mm para este formato.");
+                }
             }
 
             if (!root.TryGetProperty("elements", out var elements) || elements.ValueKind != JsonValueKind.Array)
@@ -174,7 +194,8 @@ public sealed partial class LabelTemplateDesignValidator : ILabelTemplateDesignV
             }
         }
 
-        var (minimumQr, minimumBarcodeWidth) = LabelTemplateProfilePolicy.GetMinimumReadableSizes(mediaSize);
+        var (minimumQr, minimumBarcodeWidth, minimumBarcodeHeight) =
+            LabelTemplateProfilePolicy.GetMinimumReadableSizes(mediaSize, canvasWidth, canvasHeight);
         if (type == "qr")
         {
             if (!visible || Math.Abs(width - height) > Tolerance || Math.Min(width, height) < minimumQr)
@@ -190,9 +211,9 @@ public sealed partial class LabelTemplateDesignValidator : ILabelTemplateDesignV
                 warnings.Add($"{prefix}: deja 1 mm libre alrededor del QR para una lectura más confiable.");
             }
         }
-        if (type == "barcode" && (!visible || width < minimumBarcodeWidth || height < 10))
+        if (type == "barcode" && (!visible || width < minimumBarcodeWidth || height < minimumBarcodeHeight))
         {
-            errors.Add($"{prefix}: el código de barras visible debe medir al menos {minimumBarcodeWidth:0.#} mm de ancho y 10 mm de alto.");
+            errors.Add($"{prefix}: el código de barras visible debe medir al menos {minimumBarcodeWidth:0.#} mm de ancho y {minimumBarcodeHeight:0.#} mm de alto.");
         }
     }
 

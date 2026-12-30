@@ -18,7 +18,8 @@ public enum LabelTemplateKind
 public enum LabelMediaSize
 {
     Square50x50 = 0,
-    Shipping4x6 = 1
+    Shipping4x6 = 1,
+    Custom = 2
 }
 
 public enum LabelTemplateVersionStatus
