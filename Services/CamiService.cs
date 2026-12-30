@@ -1291,9 +1291,9 @@ Tu objetivo es procesar sus instrucciones de entrega o cobranza usando tus herra
 
         var tier = client.LifetimePoints switch
         {
-            >= 300 => "Clienta Diamante 💎",
-            >= 100 => "Clienta Rose Gold 🌹",
-            _      => "Clienta Pink 🩷"
+            >= 300 => "Clienta Diamante",
+            >= 100 => "Clienta Rose Gold",
+            _      => "Clienta Pink"
         };
 
         return ToJson(new
@@ -1786,12 +1786,12 @@ Tu objetivo es procesar sus instrucciones de entrega o cobranza usando tus herra
         - SIEMPRE di la palabra 'pesos' en lugar de usar el símbolo '$'.
         - Menciona su nivel de clienta con orgullo.
         - Máximo 3 oraciones cortas.
-        - NO uses markdown.";
+        - NO uses markdown ni emojis.";
 
         try
         {
             var response = await _gemini.Models.GenerateContentAsync(MODEL, prompt);
-            var message = response.Text?.Trim() ?? $"¡Hola! Tu pedido de {brand} está en proceso. ✨";
+            var message = response.Text?.Trim() ?? $"¡Hola! Tu pedido de {brand} está en proceso.";
 
             string? audioBase64 = null;
             try
@@ -1808,7 +1808,7 @@ Tu objetivo es procesar sus instrucciones de entrega o cobranza usando tus herra
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error generando saludo proactivo con Gemini");
-            return new CamiGreetingResponse("¡Hola! Estamos preparando tu pedido con mucho cariño. ✨");
+            return new CamiGreetingResponse("¡Hola! Estamos preparando tu pedido con mucho cariño.");
         }
     }
 
@@ -1840,7 +1840,7 @@ Tu objetivo es procesar sus instrucciones de entrega o cobranza usando tus herra
             var total = phoneDups.Sum(p => p.Count - 1);
             result.Add(new CamiProactiveSuggestionDto(
                 Kind: "duplicates",
-                Icon: "🪞",
+                Icon: "users",
                 Title: $"{phoneDups.Count} par{(phoneDups.Count == 1 ? "" : "es")} de clientas con el mismo teléfono",
                 Detail: "Probablemente son la misma persona. Fusiónalas para que sus pedidos cuenten en un solo perfil.",
                 ActionLabel: "Ir a duplicadas",

@@ -15,7 +15,7 @@ public enum MembershipRole
 }
 
 /// <summary>
-/// La RELACIÓN persona↔negocio con su rol. Unique (AccountId, BusinessId): una persona
+/// La RELACIÓN persona-negocio con su rol. Unique (AccountId, BusinessId): una persona
 /// tiene a lo sumo una membership por negocio.
 /// </summary>
 public class Membership

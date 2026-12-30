@@ -13,7 +13,7 @@ public class Client : ITenantOwned
 
     /// <summary>
     /// Account global enlazada cuando la persona reclamó su perfil (null = clienta anónima
-    /// creada por la vendedora, estado normal). Una Account ↔ muchas Client (una por vendedora). Ver 0.3.
+    /// creada por la vendedora, estado normal). Una Account a muchas Client (una por vendedora). Ver 0.3.
     /// </summary>
     public int? AccountId { get; set; }
     public Account? Account { get; set; }

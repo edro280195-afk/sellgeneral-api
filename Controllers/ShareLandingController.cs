@@ -92,7 +92,7 @@ public class ShareLandingController : ControllerBase
         var appLink = $"https://app.nenisapp.com/caja/{escapedBusiness}/{escapedToken}";
         var intent = $"intent://app.nenisapp.com/caja/{escapedBusiness}/{escapedToken}#Intent;scheme=https;package={AndroidPackage};end";
         var html = $$"""
-        <!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex"/><title>Neni's · Abrir caja</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#fff4f7;color:#2a1622;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-align:center}.card{max-width:360px;background:#fff;padding:30px 24px;border-radius:26px;box-shadow:0 16px 42px #ff007233}.tag{font-size:44px}h1{font-size:22px;margin:12px 0 8px}p{color:#8a7580;line-height:1.45}.open{display:block;margin-top:20px;padding:14px 18px;border-radius:999px;background:#d6336c;color:#fff;text-decoration:none;font-weight:800}</style></head><body><main class="card"><div class="tag">📦</div><h1>Abre esta caja en Neni's</h1><p>Inicia sesión para administrar la mercancía asociada.</p><a id="open-app" class="open" href="{{appLink}}">Abrir Neni's</a></main><script>const button=document.getElementById('open-app');if(/Android/i.test(navigator.userAgent)){button.href={{System.Text.Json.JsonSerializer.Serialize(intent)}};}</script></body></html>
+        <!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex"/><title>Neni's · Abrir caja</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#fff4f7;color:#2a1622;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-align:center}.card{max-width:360px;background:#fff;padding:30px 24px;border-radius:26px;box-shadow:0 16px 42px #ff007233}.tag{width:56px;height:56px;margin:0 auto;border-radius:18px;background:#ffe1ec;color:#d6336c;display:grid;place-items:center}h1{font-size:22px;margin:12px 0 8px}p{color:#8a7580;line-height:1.45}.open{display:block;margin-top:20px;padding:14px 18px;border-radius:999px;background:#d6336c;color:#fff;text-decoration:none;font-weight:800}</style></head><body><main class="card"><div class="tag" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></div><h1>Abre esta caja en Neni's</h1><p>Inicia sesión para administrar la mercancía asociada.</p><a id="open-app" class="open" href="{{appLink}}">Abrir Neni's</a></main><script>const button=document.getElementById('open-app');if(/Android/i.test(navigator.userAgent)){button.href={{System.Text.Json.JsonSerializer.Serialize(intent)}};}</script></body></html>
         """;
         return Content(html, "text/html; charset=utf-8");
     }
@@ -263,7 +263,7 @@ public class ShareLandingController : ControllerBase
             <div class="card">
               {{logo}}
               <div class="eyebrow">{{store}}</div>
-              <div class="hi">Hola {{clientName}} 🌸</div>
+              <div class="hi">Hola {{clientName}}</div>
               <div class="row"><span>Tu pedido</span><b>{{total}}</b></div>
               <div class="status">{{status}}</div>
             </div>
@@ -273,7 +273,7 @@ public class ShareLandingController : ControllerBase
         {
             teaser = """
             <div class="card">
-              <div class="hi">Este enlace expiró ⌛</div>
+              <div class="hi">Este enlace expiró</div>
               <p class="muted">Descarga la app para ver tus pedidos, puntos y avisos en un solo lugar.</p>
             </div>
             """;
@@ -282,7 +282,7 @@ public class ShareLandingController : ControllerBase
         {
             teaser = """
             <div class="card">
-              <div class="hi">Tu pedido te espera 🌸</div>
+              <div class="hi">Tu pedido te espera</div>
               <p class="muted">Descarga la app para verlo, seguir tu entrega en vivo y juntar puntos.</p>
             </div>
             """;
@@ -346,7 +346,7 @@ public class ShareLandingController : ControllerBase
         </head>
         <body>
           <div class="wrap">
-            <div class="brand">Neni's 🌸</div>
+            <div class="brand">Neni's</div>
             {{teaser}}
             <p class="headline">Todo tu pedido, en la app</p>
             <p class="sub">Rastreo en vivo, pagos, puntos y avisos — de {{store}} y de todas tus tiendas.</p>
@@ -417,10 +417,10 @@ public class ShareLandingController : ControllerBase
     private static string StatusLabel(OrderStatus status) => status switch
     {
         OrderStatus.Pending => "Pendiente por confirmar",
-        OrderStatus.Confirmed => "Confirmado 💖",
-        OrderStatus.Shipped => "Empacado 📦",
-        OrderStatus.InRoute => "En ruta ✨",
-        OrderStatus.Delivered => "Entregado 🌸",
+        OrderStatus.Confirmed => "Confirmado",
+        OrderStatus.Shipped => "Empacado",
+        OrderStatus.InRoute => "En ruta",
+        OrderStatus.Delivered => "Entregado",
         OrderStatus.NotDelivered => "No se pudo entregar",
         OrderStatus.Canceled => "Cancelado",
         OrderStatus.Postponed => "Pospuesto",

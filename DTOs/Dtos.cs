@@ -658,7 +658,7 @@ public record SubmitOrderRatingRequest
     [Required, Range(1, 5)]
     public int Stars { get; init; }
 
-    /// <summary>Motivos/stickers seleccionados (ej. ["🎀 El producto", "⚡ La entrega"]).</summary>
+    /// <summary>Motivos seleccionados (ej. ["El producto", "La entrega"]).</summary>
     [MaxLength(10)]
     public List<string>? Reasons { get; init; }
 
@@ -676,7 +676,7 @@ public record AddPaymentRequest
     [Required, MaxLength(50)]
     public string Method { get; init; } = "Efectivo";
 
-    public string? RegisteredBy { get; init; }  // ✅ nullable
+    public string? RegisteredBy { get; init; }  // nullable
 
     [MaxLength(500)]
     public string? Notes { get; init; }
@@ -822,8 +822,8 @@ public record OrderStatsDto(
 
 
 public record UpdateOrderStatusRequest(
-    string? Status,              // ✅ nullable
-    string? OrderType,           // ✅ nullable — Angular no lo manda aquí
+    string? Status,              // nullable
+    string? OrderType,           // nullable — Angular no lo manda aquí
     DateTime? PostponedAt,
     string? PostponedNote
 );
@@ -831,9 +831,9 @@ public record UpdateOrderStatusRequest(
 public enum ClientTag
 {
     None = 0,         // Normal
-    RisingStar = 1,   // En Ascenso 🚀
-    Vip = 2,          // Consentida 👑
-    Blacklist = 3     // Lista Negra 🚫
+    RisingStar = 1,   // En Ascenso
+    Vip = 2,          // Consentida
+    Blacklist = 3     // Lista Negra
 }
 
 public record SupplierDto(
@@ -1306,7 +1306,7 @@ public record ClientClaimCandidateDto(
     string MatchedBy);   // "phone" | "order-token"
 
 /// <summary>
-/// Resultado de un enlace Account ↔ Client.
+/// Resultado de un enlace Account - Client.
 /// </summary>
 public record ClientClaimResultDto(
     int ClientId,

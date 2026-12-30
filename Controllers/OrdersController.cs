@@ -61,7 +61,7 @@ public class OrdersController : ControllerBase
             .Include(o => o.MergedIntoOrder)
             .FirstOrDefaultAsync(o => o.Id == id);
 
-        if (order == null) return NotFound("Pedido no encontrado 😿");
+        if (order == null) return NotFound("Pedido no encontrado.");
 
         order.DiscountAmount = 200m;
         order.Total = Math.Max(0, order.Subtotal + order.ShippingCost - order.DiscountAmount);
@@ -399,7 +399,7 @@ public class OrdersController : ControllerBase
             o.Status == EntregasApi.Models.OrderStatus.Delivered &&
             (o.DeliveredWithoutPayment || o.Total > (o.Payments.Sum(p => p.Amount) + o.AdvancePayment)));
 
-        // 🚀 CORRECCIÓN: Por Cobrar (Todos los NO entregados/cancelados menos sus abonos)
+        // CORRECCIÓN: Por Cobrar (Todos los NO entregados/cancelados menos sus abonos)
         var activeOrders = await _db.Orders
             .Include(o => o.Payments) // Vital para que no sea null
             .Where(o => o.Status != Models.OrderStatus.Delivered
@@ -410,7 +410,7 @@ public class OrdersController : ControllerBase
         // Hacemos la matemática exacta en C# (Total del pedido - Suma de sus pagos)
         var pendingAmount = activeOrders.Sum(o => Math.Max(0m, o.Total - (o.Payments?.Sum(p => p.Amount) ?? 0) - o.AdvancePayment));
 
-        // 🚀 Ajustar la Zona Horaria para el Cobrado Hoy (CST México) de manera idéntica al Dashboard
+        // Ajustar la Zona Horaria para el Cobrado Hoy (CST México) de manera idéntica al Dashboard
         var mexicoTimeZone = BackendExtensions.GetMexicoZone();
         var nowMexico = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, mexicoTimeZone);
         
@@ -545,7 +545,7 @@ public class OrdersController : ControllerBase
             }
         }
 
-        // 2. DECIDIMOS SI FUSIONAMOS CONTRA UN PEDIDO ABIERTO O CREAMOS UNO NUEVO 🕵️‍♂️
+        // 2. DECIDIMOS SI FUSIONAMOS CONTRA UN PEDIDO ABIERTO O CREAMOS UNO NUEVO
         if (req.ClientLatitude.HasValue && req.ClientLongitude.HasValue)
         {
             client.Latitude = req.ClientLatitude;
@@ -563,7 +563,7 @@ public class OrdersController : ControllerBase
                                        && o.ClientId == client.Id
                                        && o.Status != Models.OrderStatus.Canceled);
             if (existingOrder == null)
-                return BadRequest("El pedido elegido ya no está disponible para agregarle artículos 🥺");
+                return BadRequest("El pedido elegido ya no está disponible para agregarle artículos.");
         }
         else if (!req.ForceNew)
         {
@@ -705,7 +705,7 @@ public class OrdersController : ControllerBase
             await _db.SaveChangesAsync();
         }
 
-        // 🤝 Auto-merge: si la clienta resultante choca con otra por teléfono+nombre muy parecido,
+        // Auto-merge: si la clienta resultante choca con otra por teléfono+nombre muy parecido,
         // las fusionamos automáticamente y registramos el evento. No bloqueamos la creación
         // del pedido si la fusión falla.
         try
@@ -772,10 +772,10 @@ public class OrdersController : ControllerBase
             .Include(o => o.Payments)
             .FirstOrDefaultAsync(o => o.Id == orderId);
 
-        if (order == null) return NotFound("Pedido no encontrado 😿");
+        if (order == null) return NotFound("Pedido no encontrado.");
 
         var item = order.Items.FirstOrDefault(i => i.Id == itemId);
-        if (item == null) return NotFound("El artículo no está en este pedido 🤷‍♀️");
+        if (item == null) return NotFound("El artículo no está en este pedido.");
 
         order.Items.Remove(item);
 
@@ -793,14 +793,14 @@ public class OrdersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // ✨ Sincronización Admin-a-Admin en tiempo real
+        // Sincronización Admin-a-Admin en tiempo real
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new {
             OrderId = order.Id,
             Status = order.Status.ToString(),
             UpdatedBy = "Admin"
         });
 
-        // ✨ Notificar al conductor si el pedido está en ruta activa
+        // Notificar al conductor si el pedido está en ruta activa
         if (order.DeliveryRouteId.HasValue)
         {
             var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
@@ -1141,7 +1141,7 @@ public class OrdersController : ControllerBase
     [HttpPatch("{id}/status")]
     public async Task<ActionResult<OrderSummaryDto>> UpdateStatus(int id, [FromBody] UpdateOrderStatusRequest req)
     {
-        if (req == null) return BadRequest("No llegaron datos 😿");
+        if (req == null) return BadRequest("No llegaron datos.");
 
         var order = await _db.Orders
             .Include(o => o.Items)
@@ -1249,7 +1249,7 @@ public class OrdersController : ControllerBase
         {
             await _pushService.SendNotificationToClientAsync(
                 order.Client.Id, 
-                "Tu pedido ha sido empacado 📦", 
+                "Tu pedido ha sido empacado", 
                 "Tu pedido está listo y empacado para entrega.", 
                 $"/o/{order.AccessToken}");
         }
@@ -1257,7 +1257,7 @@ public class OrdersController : ControllerBase
         {
             await _pushService.SendNotificationToClientAsync(
                 order.Client.Id,
-                "Pedido Entregado 🌸",
+                "Pedido Entregado",
                 $"¡Gracias por tu compra en {_currentBusiness.Current.Name}!",
                 $"/o/{order.AccessToken}");
         }
@@ -1265,7 +1265,7 @@ public class OrdersController : ControllerBase
         {
             await _pushService.SendNotificationToClientAsync(
                 order.Client.Id, 
-                "Pedido en Ruta ✨", 
+                "Pedido en Ruta", 
                 "Tu pedido ha salido y se encuentra en ruta de entrega", 
                 $"/o/{order.AccessToken}");
         }
@@ -1442,10 +1442,10 @@ public class OrdersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // ✨ Sincronización Admin-a-Admin
+        // Sincronización Admin-a-Admin
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new { OrderId = order.Id, Status = order.Status.ToString(), UpdatedBy = "Admin" });
 
-        // ✨ Notificar al conductor si el pedido está en ruta activa
+        // Notificar al conductor si el pedido está en ruta activa
         if (order.DeliveryRouteId.HasValue)
         {
             var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
@@ -1545,10 +1545,10 @@ public class OrdersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // ✨ Sincronización Admin-a-Admin
+        // Sincronización Admin-a-Admin
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new { OrderId = order.Id, Status = order.Status.ToString(), UpdatedBy = "Admin" });
 
-        // ✨ Notificar al conductor si el pedido está en ruta activa
+        // Notificar al conductor si el pedido está en ruta activa
         if (order.DeliveryRouteId.HasValue)
         {
             var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
@@ -1589,10 +1589,10 @@ public class OrdersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // ✨ Sincronización Admin-a-Admin
+        // Sincronización Admin-a-Admin
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new { OrderId = order.Id, Status = order.Status.ToString(), UpdatedBy = "Admin" });
 
-        // ✨ Notificar al conductor si el pedido está en ruta activa
+        // Notificar al conductor si el pedido está en ruta activa
         if (order.DeliveryRouteId.HasValue)
         {
             var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
@@ -1635,7 +1635,7 @@ public class OrdersController : ControllerBase
             .Include(o => o.SalesPeriod)
             .FirstOrDefaultAsync(o => o.Id == id);
 
-        // ✨ Sincronización Admin-a-Admin
+        // Sincronización Admin-a-Admin
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new { OrderId = id, Status = merged!.Status.ToString(), UpdatedBy = "Admin" });
 
         return Ok(ExcelService.MapToSummary(merged!, merged!.Client, FrontendUrl));
@@ -1736,7 +1736,7 @@ public class OrdersController : ControllerBase
             Amount = req.Amount,
             Method = req.Method,
             Date = paymentDate,
-            RegisteredBy = req.RegisteredBy ?? "Admin",  // ✅ Default seguro
+            RegisteredBy = req.RegisteredBy ?? "Admin",  // Default seguro
             Notes = req.Notes
         };
 
@@ -1751,7 +1751,7 @@ public class OrdersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // ✨ Sincronización Admin-a-Admin
+        // Sincronización Admin-a-Admin
         if (_hub != null && _tenant != null)
         {
             await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new {
@@ -1762,7 +1762,7 @@ public class OrdersController : ControllerBase
                 UpdatedBy = "Admin"
             });
 
-            // ✨ Notificar al conductor: el saldo a cobrar cambió
+            // Notificar al conductor: el saldo a cobrar cambió
             if (order.DeliveryRouteId.HasValue)
             {
                 var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
@@ -1896,7 +1896,7 @@ public class OrdersController : ControllerBase
     }
 
     // ---------------------------------------------------------
-    // 🕵️‍♂️ ENDPOINT DE DIAGNÓSTICO (SOLO PARA VER QUÉ PASA)
+    // ENDPOINT DE DIAGNÓSTICO (SOLO PARA VER QUÉ PASA)
     // ---------------------------------------------------------
 
     [HttpGet("debug/pending")]
@@ -1972,7 +1972,7 @@ public class OrdersController : ControllerBase
     }
 
     // ---------------------------------------------------------
-    // 📦 LOGÍSTICA DE BOLSAS Y ETIQUETAS (SISTEMA ANTI-PÉRDIDAS)
+    // LOGÍSTICA DE BOLSAS Y ETIQUETAS (SISTEMA ANTI-PÉRDIDAS)
     // ---------------------------------------------------------
 
     /// <summary>GET /api/orders/{id}/packages - Lista las bolsas de un pedido</summary>
@@ -2052,7 +2052,7 @@ public class OrdersController : ControllerBase
         if (package == null) return NotFound("Esa bolsa no existe en este pedido.");
 
         if (package.Status != PackageTrackingStatus.Packed)
-            return BadRequest($"La bolsa {package.PackageNumber} ya se movió (cargada o entregada) y no se puede borrar. 🥺");
+            return BadRequest($"La bolsa {package.PackageNumber} ya se movió (cargada o entregada) y no se puede borrar.");
 
         _db.OrderPackages.Remove(package);
         order.Packages.Remove(package);
@@ -2211,7 +2211,7 @@ public class OrdersController : ControllerBase
         {
             await _pushService.SendNotificationToClientAsync(
                 order.ClientId,
-                "💖 ¡Pago confirmado!",
+                "¡Pago confirmado!",
                 $"Confirmamos tu pago de ${report.Amount:N2} en tu pedido #{(order.OrderNumber > 0 ? order.OrderNumber : order.Id)}.",
                 url: $"/pedido/{order.AccessToken}",
                 tag: "payment-confirmed");
@@ -2223,7 +2223,7 @@ public class OrdersController : ControllerBase
 
         return Ok(new
         {
-            message = "Pago confirmado y aplicado al pedido 💖",
+            message = "Pago confirmado y aplicado al pedido.",
             paymentId = payment.Id,
             orderId = order.Id,
             balanceDue = order.BalanceDue
@@ -2260,7 +2260,7 @@ public class OrdersController : ControllerBase
         {
             await _pushService.SendNotificationToClientAsync(
                 report.Order.ClientId,
-                "⚠️ Revisa tu comprobante de pago",
+                "Revisa tu comprobante de pago",
                 report.RejectionReason,
                 url: $"/pedido/{report.Order.AccessToken}",
                 tag: "payment-rejected");

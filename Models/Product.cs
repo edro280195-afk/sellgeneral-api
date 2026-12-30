@@ -16,7 +16,7 @@ namespace EntregasApi.Models
         [Required, MaxLength(100)]
         public string Name { get; set; } = string.Empty;
 
-        // Se fue ImageUrl 🗑️
+        // Se eliminó ImageUrl
         [Column(TypeName = "decimal(12,2)")]
         public decimal Price { get; set; } // Precio de venta en tienda
 

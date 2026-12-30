@@ -267,8 +267,8 @@ public class PushNotificationService : IPushNotificationService
     {
         return SendNotificationToClientAsync(
             clientId,
-            "🚗 ¡Tu pedido va en camino!",
-            $"{driverName ?? "El repartidor"} salió hacia tu domicilio. ¡Prepárate! 💕",
+            "¡Tu pedido va en camino!",
+            $"{driverName ?? "El repartidor"} salió hacia tu domicilio. ¡Prepárate!",
             tag: "driver-en-route"
         );
     }
@@ -281,8 +281,8 @@ public class PushNotificationService : IPushNotificationService
 
         return SendNotificationToClientAsync(
             clientId,
-            "📍 ¡El repartidor está muy cerca!",
-            $"Tu repartidor se encuentra {distText} de tu domicilio. ¡Ya casi llega! 🎉",
+            "¡El repartidor está muy cerca!",
+            $"Tu repartidor se encuentra {distText} de tu domicilio. ¡Ya casi llega!",
             tag: "driver-nearby"
         );
     }
@@ -291,8 +291,8 @@ public class PushNotificationService : IPushNotificationService
     {
         return SendNotificationToClientAsync(
             clientId,
-            "💝 ¡Pedido entregado!",
-            "¡Tu pedido ha sido entregado! Gracias por tu compra 🌸",
+            "¡Pedido entregado!",
+            "¡Tu pedido ha sido entregado! Gracias por tu compra.",
             tag: "delivered"
         );
     }
@@ -338,7 +338,7 @@ public class PushNotificationService : IPushNotificationService
 
         await _driverFcm.SendToTokensAsync(
             recipients,
-            title: "🚗 Nueva ruta asignada",
+            title: "Nueva ruta asignada",
             body: $"{routeName} — {deliveryCount} entregas listas para iniciar",
             data: new Dictionary<string, string>
             {

@@ -75,7 +75,7 @@ public class CamiController : ControllerBase
         {
             var client = await _db.Clients
                 .Include(c => c.Orders).ThenInclude(o => o.Items)
-                .Include(c => c.Orders).ThenInclude(o => o.Payments) // ✅ Incluimos pagos para saldo exacto
+                .Include(c => c.Orders).ThenInclude(o => o.Payments) // Incluimos pagos para saldo exacto
                 .FirstOrDefaultAsync(c => c.Id == clientId);
 
             if (client == null) return NotFound("Cliente no encontrado.");
@@ -214,14 +214,14 @@ public class CamiController : ControllerBase
                        && o.CreatedAt < now.AddDays(-5))
                 .CountAsync();
             if (sinCobrar > 0)
-                alerts.Add(new CamiAlert("cobranza", $"{sinCobrar} pedido{(sinCobrar > 1 ? "s" : "")} entregado{(sinCobrar > 1 ? "s" : "")} sin cobrar desde hace más de 5 días", "💸"));
+                alerts.Add(new CamiAlert("cobranza", $"{sinCobrar} pedido{(sinCobrar > 1 ? "s" : "")} entregado{(sinCobrar > 1 ? "s" : "")} sin cobrar desde hace más de 5 días", "wallet"));
 
             // 2. Pedidos pendientes sin movimiento hace más de 3 días
             var pedidosEstancados = await _db.Orders
                 .Where(o => o.Status == OrderStatus.Pending && o.CreatedAt < now.AddDays(-3))
                 .CountAsync();
             if (pedidosEstancados > 0)
-                alerts.Add(new CamiAlert("atencion", $"{pedidosEstancados} pedido{(pedidosEstancados > 1 ? "s" : "")} pendiente{(pedidosEstancados > 1 ? "s" : "")} sin actualizar en más de 3 días", "⏳", pedidosEstancados));
+                alerts.Add(new CamiAlert("atencion", $"{pedidosEstancados} pedido{(pedidosEstancados > 1 ? "s" : "")} pendiente{(pedidosEstancados > 1 ? "s" : "")} sin actualizar en más de 3 días", "hourglass", pedidosEstancados));
 
             // 3. Rutas activas hace más de 8 horas
             var rutasViejas = await _db.DeliveryRoutes
@@ -229,14 +229,14 @@ public class CamiController : ControllerBase
                        && r.CreatedAt < now.AddHours(-8))
                 .CountAsync();
             if (rutasViejas > 0)
-                alerts.Add(new CamiAlert("rutas", $"{rutasViejas} ruta{(rutasViejas > 1 ? "s" : "")} lleva{(rutasViejas > 1 ? "n" : "")} más de 8 horas activa{(rutasViejas > 1 ? "s" : "")}", "🚗"));
+                alerts.Add(new CamiAlert("rutas", $"{rutasViejas} ruta{(rutasViejas > 1 ? "s" : "")} lleva{(rutasViejas > 1 ? "n" : "")} más de 8 horas activa{(rutasViejas > 1 ? "s" : "")}", "truck"));
 
             // 4. Pedidos pospuestos con fecha ya vencida
             var pospuestosVencidos = await _db.Orders
                 .Where(o => o.Status == OrderStatus.Postponed && o.PostponedAt.HasValue && o.PostponedAt.Value < now)
                 .CountAsync();
             if (pospuestosVencidos > 0)
-                alerts.Add(new CamiAlert("pospuestos", $"{pospuestosVencidos} pedido{(pospuestosVencidos > 1 ? "s" : "")} pospuesto{(pospuestosVencidos > 1 ? "s" : "")} con fecha vencida", "📅"));
+                alerts.Add(new CamiAlert("pospuestos", $"{pospuestosVencidos} pedido{(pospuestosVencidos > 1 ? "s" : "")} pospuesto{(pospuestosVencidos > 1 ? "s" : "")} con fecha vencida", "calendar"));
 
             return Ok(alerts);
         }

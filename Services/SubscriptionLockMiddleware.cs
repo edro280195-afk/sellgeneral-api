@@ -96,7 +96,7 @@ public sealed class SubscriptionLockMiddleware
               font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-align: center; }
             main { width: min(100%, 420px); padding: 34px 28px; background: white; border: 1px solid #fce1ed;
               border-radius: 28px; box-shadow: 0 20px 54px -28px #be185d88; }
-            .icon { font-size: 48px; }
+            .icon { width: 64px; height: 64px; margin: 0 auto; border-radius: 20px; background: #ffe4ef; color: #be185d; display: grid; place-items: center; }
             h1 { margin: 14px 0 8px; color: #9d174d; font-size: 24px; }
             p { margin: 0; color: #8a7580; line-height: 1.55; }
             .brand { margin-top: 24px; color: #ec4899; font-weight: 800; letter-spacing: .2px; }
@@ -104,7 +104,7 @@ public sealed class SubscriptionLockMiddleware
         </head>
         <body>
           <main>
-            <div class="icon">🌸</div>
+            <div class="icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
             <h1>Este enlace está pausado</h1>
             <p>Esta tienda no tiene un plan activo. Pídele a la vendedora que reactive su suscripción para volver a compartir sus enlaces.</p>
             <div class="brand">Neni's App</div>

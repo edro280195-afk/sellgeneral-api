@@ -47,7 +47,7 @@ public class OrderRemindersController : ControllerBase
             .Select(o => new { o.Id, o.Status, o.BusinessId })
             .FirstOrDefaultAsync();
 
-        if (order == null) return NotFound("Pedido no encontrado 😿");
+        if (order == null) return NotFound("Pedido no encontrado.");
         if (!OrderReminderPolicy.IsOrderActionable(order.Status))
             return BadRequest("Este pedido ya fue entregado o cancelado, no necesita campanita.");
 

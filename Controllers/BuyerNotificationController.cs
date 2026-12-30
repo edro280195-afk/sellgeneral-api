@@ -112,7 +112,7 @@ public class BuyerNotificationController : ControllerBase
 
     /// <summary>
     /// GET /api/me/notifications/unread-count — contador de no leídas
-    /// (lo usa el badge del icono 🔔 en el Home).
+    /// (lo usa el badge de notificaciones en el Home).
     /// </summary>
     [HttpGet("unread-count")]
     public async Task<ActionResult<int>> UnreadCount(

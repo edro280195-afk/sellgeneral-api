@@ -191,7 +191,7 @@ public class BuyerReserveService : IBuyerReserveService
         {
             await _push.SendNotificationToBusinessOwnersAsync(
                 businessId: request.BusinessId,
-                title: "Nuevo apartado 💖",
+                title: "Nuevo apartado",
                 message: $"{myClient.Name} apartó {order.Items.First().ProductName}",
                 url: $"/orders/detail/{order.Id}",
                 tag: "reserve");

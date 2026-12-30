@@ -118,6 +118,37 @@ Reglas Vitales:
         }
     }
 
+    private static readonly HashSet<string> AllowedInsightIcons = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "trending-up",
+        "wallet",
+        "alert-triangle",
+        "crown",
+        "truck",
+        "sparkles",
+        "target",
+        "bar-chart"
+    };
+
+    private static string NormalizeInsightIcon(string? icon, string? category)
+    {
+        var trimmed = icon?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(trimmed) && AllowedInsightIcons.Contains(trimmed))
+        {
+            return trimmed;
+        }
+
+        return category?.Trim().ToLowerInvariant() switch
+        {
+            "finanzas" => "wallet",
+            "ventas" => "trending-up",
+            "clientas" => "crown",
+            "riesgo" => "alert-triangle",
+            "operación" or "operacion" => "truck",
+            _ => "sparkles"
+        };
+    }
+
     public async Task<List<AiInsightDto>> AnalyzeReportAsync(JsonElement report)
     {
         try
@@ -130,9 +161,9 @@ Reglas Vitales de formato:
 [{ ""category"": ""string"", ""title"": ""string"", ""description"": ""string"", ""actionableAdvice"": ""string"", ""icon"": ""string"" }]
 2. NUNCA devuelvas Markdown ni explicaciones, solo el JSON puro.
 3. El campo 'category' DEBE SER: 'Finanzas', 'Ventas', 'Clientas', 'Riesgo', o 'Operación'.
-4. El campo 'icon' debe ser un SOLO EMOJI representativo (ej. 💸, 🚨, 👑, 🚚, 📈).
-5. Usa un tono analítico pero empático ('coquette' / bazar friendly).
-6. Si ves fugas (TotalRevenue > TotalCollected o PendingAmount grande), adviértelo como 'Riesgo' con icono 🚨.
+4. El campo 'icon' DEBE SER uno de estos nombres exactos de icono SVG (sin emojis): ""trending-up"", ""wallet"", ""alert-triangle"", ""crown"", ""truck"", ""sparkles"", ""target"", ""bar-chart"".
+5. Usa un tono analítico pero empático ('coquette' / bazar friendly), sin emojis en ningún texto.
+6. Si ves fugas (TotalRevenue > TotalCollected o PendingAmount grande), adviértelo como 'Riesgo' con icono ""alert-triangle"".
 7. Observa la tasa de éxito (DeliveredOrders vs TotalOrders).";
 
             systemInstruction = systemInstruction.Replace("Regi Bazar", await ResolveBrandAsync());
@@ -142,7 +173,7 @@ Reglas Vitales de formato:
                 SystemInstruction = new Content { Role = "system", Parts = new List<Part> { new Part { Text = systemInstruction } } },
                 ResponseMimeType = "application/json",
                 Temperature = 0.4f
-                // 🔥 ELIMINAMOS MaxOutputTokens para dejar que el modelo respire libremente
+                // Eliminamos MaxOutputTokens para dejar que el modelo responda completo
             };
 
             var reportJson = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
@@ -150,7 +181,7 @@ Reglas Vitales de formato:
 
             var response = await _client.Models.GenerateContentAsync("gemini-2.5-flash", finalPrompt, config);
 
-            // 🔥 EL DIAGNÓSTICO DEL ARQUITECTO 🔥
+            // Diagnóstico de motivo de finalización de Gemini
             // Esto nos dirá el motivo exacto por el cual Google detuvo la escritura
             var finishReason = response.Candidates?[0]?.FinishReason;
             Console.WriteLine($"\n[Gemini Finish Reason]: {finishReason}\n");
@@ -169,7 +200,9 @@ Reglas Vitales de formato:
                     PropertyNameCaseInsensitive = true
                 });
 
-                return insights ?? new List<AiInsightDto>();
+                return (insights ?? new List<AiInsightDto>())
+                    .Select(i => i with { Icon = NormalizeInsightIcon(i.Icon, i.Category) })
+                    .ToList();
             }
             catch (JsonException jsonEx)
             {
@@ -194,7 +227,7 @@ Reglas Vitales de formato:
 
         try
         {
-            _logger.LogInformation("🧠 Calculando ruta por voz: {Command}", request.VoiceCommand);
+            _logger.LogInformation("Calculando ruta por voz: {Command}", request.VoiceCommand);
 
             var systemInstruction = @"Eres el Asistente Logístico de Inteligencia Artificial para Regi Bazar.
 Tu tarea es escuchar una instrucción de voz dictada por el administrador y seleccionar exactamente qué pedidos (Órdenes) deben asignarse a una nueva ruta de reparto.
@@ -284,7 +317,7 @@ Datos: {json}";
         var brand = await ResolveBrandAsync();
         var prompt = $@"Eres la analista de clientes de {brand}. Con base en estos datos, genera un análisis de comportamiento de compra en 3 oraciones máximo.
 Incluye: patrón de compra, riesgo de fuga (si aplica), y una recomendación de acción.
-Tono: empático y profesional, en español mexicano. Sin markdown, sin asteriscos.
+Tono: empático y profesional, en español mexicano. Sin markdown, sin asteriscos, sin emojis.
 Datos: {json}";
 
         var config = new GenerateContentConfig { Temperature = 0.5f };
@@ -299,7 +332,7 @@ Datos: {json}";
         var json = JsonSerializer.Serialize(routeData);
         var prompt = $@"Eres la copiloto de C.A.M.I. generando un briefing de ruta para el repartidor.
 Genera UN párrafo corto (máx. 4 oraciones) que resuma: cuántas paradas, cuánto debe cobrar en total, y las 2-3 paradas más importantes (mayor saldo o instrucciones especiales).
-Tono: directo, cordial, como si hablaras al oído del chofer. Sin markdown, sin asteriscos. En español mexicano.
+Tono: directo, cordial, como si hablaras al oído del chofer. Sin markdown, sin asteriscos, sin emojis. En español mexicano.
 Datos de ruta: {json}";
 
         var config = new GenerateContentConfig { Temperature = 0.4f };
@@ -347,11 +380,11 @@ REGLAS MAGISTRALES DE INTERPRETACIÓN:
 2. PRECIOS: Si dicen 'de 100', 'a 100' o simplemente el número después de un producto, trátalo como el precio unitario.
 3. CANTIDADES: 'una', 'dos', 'un par' deben convertirse a números (1, 2, 2). Si no dicen cantidad, asume 1.
 4. DESCUENTOS: Interpreta frases como 'quítale 20 pesos al final' como APPLY_DISCOUNT con precio 20. No lo confundas con REMOVE_ITEM.
-5. MENSAJES COQUETTE: Tu respuesta en 'message' debe ser encantadora, breve y confirmar TODO lo que hiciste (ej: '¡Listo hermosa! Agregué la blusa para Mary y le apliqué su descuento de 20 pesos. 🎀✨').
+5. MENSAJES CÁLIDOS: Tu respuesta en 'message' debe ser encantadora, breve, sin emojis y confirmar TODO lo que hiciste (ej: '¡Listo! Agregué la blusa para Mary y le apliqué su descuento de 20 pesos.').
 
 ESTRUCTURA DE RESPUESTA (JSON PURO):
 {
-  ""message"": ""Confirmación coquette con emojis"",
+  ""message"": ""Confirmación breve y cálida sin emojis"",
   ""actions"": [
     { ""type"": ""SET_CLIENT"", ""clientName"": ""Nombre"" },
     { ""type"": ""ADD_ITEM"": ""productName"": ""Producto"", ""price"": 100, ""quantity"": 1 },
@@ -378,12 +411,12 @@ NUNCA devuelvas Markdown (```json), solo el JSON crudo.";
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             var result = JsonSerializer.Deserialize<PosVoiceResponse>(resultText, options);
 
-            return result ?? new PosVoiceResponse("No entendí bien, ¿me repites? 🎀", null, new List<PosVoiceAction>());
+            return result ?? new PosVoiceResponse("No entendí bien, ¿me repites?", null, new List<PosVoiceAction>());
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error en ParsePosVoiceAsync");
-            return new PosVoiceResponse("Tuve un pequeño tropiezo con la señal, ¿me dices de nuevo? ✨", null, new List<PosVoiceAction>());
+            return new PosVoiceResponse("Tuve un pequeño tropiezo con la señal, ¿me dices de nuevo?", null, new List<PosVoiceAction>());
         }
     }
 }

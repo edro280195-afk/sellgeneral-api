@@ -383,13 +383,13 @@ public class ClientViewController : ControllerBase
                 NewStatus = "Confirmed"
             });
 
-            // 🔔 Aviso a la vendedora: dueña y administradoras de ESTE negocio.
+            // Aviso a la vendedora: dueña y administradoras de ESTE negocio.
             // Nunca a la clienta ni a otro negocio; un fallo del push no revierte la confirmación.
             try
             {
                 await _push.SendNotificationToBusinessOwnersAsync(
                     order.BusinessId,
-                    "💖 ¡Pedido Confirmado!",
+                    "¡Pedido Confirmado!",
                     $"{order.Client?.Name ?? "Una clienta"} ha confirmado su pedido #{DisplayNumber(order)}. ¡A darle!",
                     url: $"/orders/detail/{order.Id}",
                     tag: "order-confirmed");
@@ -399,14 +399,14 @@ public class ClientViewController : ControllerBase
                 _logger.LogWarning(ex, "No pude avisar a la vendedora de la confirmación del pedido {OrderId}.", order.Id);
             }
 
-            return Ok(new { message = "¡Pedido confirmado exitosamente! 💖" });
+            return Ok(new { message = "¡Pedido confirmado exitosamente!" });
         }
 
         return BadRequest(new { message = $"El pedido ya se encuentra en estado: {order.Status}" });
     }
 
     // ═══════════════════════════════════════════
-    //  CHAT CLIENTA ↔️ CHOFER
+    //  CHAT CLIENTA - CHOFER
     // ═══════════════════════════════════════════
 
     [HttpGet("chat")]
@@ -423,7 +423,7 @@ public class ClientViewController : ControllerBase
         // Solo mensajes de ESTA entrega — nunca "toda la ruta". El filtro
         // anterior (`DeliveryRouteId == order.DeliveryRouteId` sin exigir
         // DeliveryId) devolvía también el chat de OTRAS clientas en la
-        // misma ruta y el chat interno chofer↔admin (DeliveryId null,
+        // misma ruta y el chat interno chofer-admin (DeliveryId null,
         // ver RoutesController.SendAdminMessage) a cualquiera con el token
         // de un solo pedido. `order.DeliveryRouteId` y el `Delivery` de la
         // orden siempre se crean juntos (RoutesController.AddOrderToRoute/
@@ -767,7 +767,7 @@ public class ClientViewController : ControllerBase
         {
             await _push.SendNotificationToBusinessOwnersAsync(
                 order.BusinessId,
-                $"💸 Pago reportado: ${reportedAmount:N2} ({clientName})",
+                $"Pago reportado: ${reportedAmount:N2} ({clientName})",
                 $"Pedido #{DisplayNumber(order)} ({cleanMethod}). Revisa y confirma de recibido.",
                 url: $"/admin/orders?focusOrder={order.Id}",
                 tag: "payment-report");

@@ -12,9 +12,9 @@ namespace EntregasApi.Services;
 /// solo en horario diurno y solo si de verdad hay algo que decir.
 ///
 /// Chequeos (por cada Business activo — ver <see cref="RunChecksAsync"/>):
-///   • ⌛ Pedidos por vencer  — pendientes cuya vigencia vence pronto sin confirmar.
-///   • 💰 Saldos sin cobrar   — entregados que siguen debiendo desde hace días.
-///   • 💗 Pulso del negocio   — 1 vez por semana, un insight rotativo (ventas vs.
+///   • Pedidos por vencer  — pendientes cuya vigencia vence pronto sin confirmar.
+///   • Saldos sin cobrar   — entregados que siguen debiendo desde hace días.
+///   • Pulso del negocio   — 1 vez por semana, un insight rotativo (ventas vs.
 ///     semana pasada, pendientes acumulados, mejor clienta…).
 ///
 /// Config opcional (sección "AdminNotifications"), con defaults sensatos:
@@ -135,7 +135,7 @@ public class AdminNotificationsService : BackgroundService
         return true;
     }
 
-    // ── ⌛ Pedidos por vencer ──
+    // ── Pedidos por vencer ──
     private async Task CheckExpiringSoonAsync(int businessId, AppDbContext db, IPushNotificationService push, CancellationToken ct)
     {
         var hours = _config.GetValue("AdminNotifications:ExpiringSoonHours", 36);
@@ -159,14 +159,14 @@ public class AdminNotificationsService : BackgroundService
         var lista = string.Join(", ", names) + (extra > 0 ? $" y {extra} más" : "");
 
         var body = soon.Count == 1
-            ? $"El pedido de {names[0]} está por vencer y aún no se confirma. ¿Le hablas? 💕"
+            ? $"El pedido de {names[0]} está por vencer y aún no se confirma. ¿Le hablas?"
             : $"{soon.Count} pedidos están por vencer sin confirmar: {lista}.";
 
-        await push.SendNotificationToBusinessOwnersAsync(businessId, "⌛ Pedidos por vencer", body, "/orders", "pedidos-por-vencer");
+        await push.SendNotificationToBusinessOwnersAsync(businessId, "Pedidos por vencer", body, "/orders", "pedidos-por-vencer");
         _logger.LogInformation("Aviso 'por vencer' enviado ({Count}).", soon.Count);
     }
 
-    // ── 💰 Saldos sin cobrar ──
+    // ── Saldos sin cobrar ──
     private async Task CheckUnpaidAsync(int businessId, AppDbContext db, IPushNotificationService push, CancellationToken ct)
     {
         var minDays = _config.GetValue("AdminNotifications:UnpaidMinDays", 3);
@@ -189,11 +189,11 @@ public class AdminNotificationsService : BackgroundService
             ? $"{top.Client?.Name ?? "Una clienta"} debe ${top.BalanceDue:N0} de un pedido ya entregado."
             : $"{conSaldo.Count} pedidos entregados siguen sin cobrarse (${totalAdeudado:N0} en total). El mayor: {top.Client?.Name ?? "?"} (${top.BalanceDue:N0}).";
 
-        await push.SendNotificationToBusinessOwnersAsync(businessId, "💰 Saldos sin cobrar", body, "/orders", "saldos-sin-cobrar");
+        await push.SendNotificationToBusinessOwnersAsync(businessId, "Saldos sin cobrar", body, "/orders", "saldos-sin-cobrar");
         _logger.LogInformation("Aviso 'saldos' enviado ({Count}).", conSaldo.Count);
     }
 
-    // ── 💗 Pulso del negocio (insight rotativo) ──
+    // ── Pulso del negocio (insight rotativo) ──
     private async Task SendBusinessPulseAsync(Business business, AppDbContext db, IPushNotificationService push, DateTime localNow, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
@@ -224,17 +224,16 @@ public class AdminNotificationsService : BackgroundService
         // Insight 0: ventas de la semana vs. la anterior
         if (variante == 0 && (thisWeek.Count > 0 || prevWeek.Count > 0))
         {
-            title = $"💗 Tu semana en {business.Name}";
+            title = $"Tu semana en {business.Name}";
             if (ventasPrev > 0)
             {
                 var delta = (ventasEsta - ventasPrev) / ventasPrev * 100m;
-                var flecha = delta >= 0 ? "📈" : "📉";
                 var comp = delta >= 0 ? $"{delta:N0}% más" : $"{Math.Abs(delta):N0}% menos";
-                body = $"Vendiste ${ventasEsta:N0} en {thisWeek.Count} entregas — {comp} que la semana pasada {flecha}";
+                body = $"Vendiste ${ventasEsta:N0} en {thisWeek.Count} entregas — {comp} que la semana pasada.";
             }
             else
             {
-                body = $"Vendiste ${ventasEsta:N0} en {thisWeek.Count} entregas esta semana ✨";
+                body = $"Vendiste ${ventasEsta:N0} en {thisWeek.Count} entregas esta semana.";
             }
         }
 
@@ -246,8 +245,8 @@ public class AdminNotificationsService : BackgroundService
                 .Select(g => new { Name = g.Key, Total = g.Sum(x => x.Order!.Total) })
                 .OrderByDescending(x => x.Total)
                 .First();
-            title = "👑 Tu mejor clienta de la semana";
-            body = $"{mejor.Name} se llevó ${mejor.Total:N0} esta semana. ¡Consiéntela! 💕";
+            title = "Tu mejor clienta de la semana";
+            body = $"{mejor.Name} se llevó ${mejor.Total:N0} esta semana. ¡Consiéntela!";
         }
 
         // Insight 2 (y fallback): pendientes acumulados
@@ -261,16 +260,16 @@ public class AdminNotificationsService : BackgroundService
             if (pendientes.Count > 0)
             {
                 var masViejo = (int)(now - pendientes[0].CreatedAt).TotalDays;
-                title = "📋 Tus pedidos pendientes";
+                title = "Tus pedidos pendientes";
                 body = pendientes.Count == 1
-                    ? $"Tienes 1 pedido pendiente, de hace {masViejo} día(s). ¿Lo cierras? 💕"
+                    ? $"Tienes 1 pedido pendiente, de hace {masViejo} día(s). ¿Lo cierras?"
                     : $"Tienes {pendientes.Count} pedidos pendientes; el más viejo de hace {masViejo} día(s).";
             }
             else if (title == null)
             {
                 // Nada pendiente y sin datos de ventas → mensajito positivo, sin ruido de números.
-                title = "🌸 Todo al día";
-                body = "No tienes pedidos pendientes. ¡Vas increíble! 💗";
+                title = "Todo al día";
+                body = "No tienes pedidos pendientes. ¡Vas increíble!";
             }
         }
 

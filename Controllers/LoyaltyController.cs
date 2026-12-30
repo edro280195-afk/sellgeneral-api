@@ -188,9 +188,9 @@ namespace EntregasApi.Controllers
         /// <summary>Nivel VIP según puntos históricos. Devuelve clave estable + etiqueta para la UI.</summary>
         private static (string key, string label) ResolveTier(int lifetimePoints)
         {
-            if (lifetimePoints >= 300) return ("diamante", "Clienta Diamante 💎");
-            if (lifetimePoints >= 100) return ("rosegold", "Clienta Rose Gold 🌸");
-            return ("pink", "Clienta Pink 🎀");
+            if (lifetimePoints >= 300) return ("diamante", "Clienta Diamante");
+            if (lifetimePoints >= 100) return ("rosegold", "Clienta Rose Gold");
+            return ("pink", "Clienta Pink");
         }
     }
 

@@ -76,7 +76,7 @@ public class StorePostsService : IStorePostsService
             var preview = post.Body.Length > 80 ? post.Body[..80] + "..." : post.Body;
             await _push.SendNotificationToFollowersAsync(
                 _tenant.ActiveBusinessId,
-                title: request.IsVipOnly ? "✨ Novedad VIP" : "📣 Nueva novedad",
+                title: request.IsVipOnly ? "Novedad VIP" : "Nueva novedad",
                 message: preview,
                 url: $"/store/{_tenant.ActiveBusinessId}",
                 tag: "store-post",

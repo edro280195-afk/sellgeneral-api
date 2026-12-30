@@ -106,7 +106,7 @@ namespace EntregasApi.Services
             if (!supplierExists)
                 throw new InvalidOperationException($"Proveedor con Id {supplierId} no encontrado.");
 
-            // 2. Lógica de Multi-Moneda 💵
+            // 2. Lógica de Multi-Moneda
             decimal finalRate = 1.0m;
             string finalCurrency = "MXN";
 

@@ -13,7 +13,7 @@ public static class OrderPackagePolicy
 
     public static string? ValidateTotal(int? total) => total switch
     {
-        < 0 => "El número de bolsas no puede ser negativo 🥺",
+        < 0 => "El número de bolsas no puede ser negativo.",
         > MaxPackagesPerOrder => TooManyMessage(),
         _ => null
     };
@@ -22,7 +22,7 @@ public static class OrderPackagePolicy
         existing + count > MaxPackagesPerOrder ? TooManyMessage() : null;
 
     private static string TooManyMessage() =>
-        $"Un pedido no puede llevar más de {MaxPackagesPerOrder} bolsas 🥺";
+        $"Un pedido no puede llevar más de {MaxPackagesPerOrder} bolsas.";
 
     public static PackageSyncResult AddPackages(
         Order order,

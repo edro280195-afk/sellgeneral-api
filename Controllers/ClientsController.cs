@@ -371,7 +371,7 @@ public class ClientsController : ControllerBase
             client.Tag = newTag;
         }
 
-        // 3. 🚀 MAGIA: Si el tipo cambió, recalculamos las caducidades pendientes
+        // 3. Si el tipo cambió, recalculamos las caducidades pendientes
         if (typeChanged)
         {
             await _orderService.SyncOrderExpirationsAsync(id);

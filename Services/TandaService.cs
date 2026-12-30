@@ -1049,24 +1049,24 @@ public class TandaService : ITandaService
         string variantInfo = string.IsNullOrWhiteSpace(participant.Variant) ? "" : $" (Modelo/Variante: {participant.Variant})";
 
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"Hola {clientName} 💕, te escribimos de *{storeName}* para recordarte tu Tanda de *{productName}*{variantInfo} 🎀.");
-        sb.AppendLine($"📌 *Tu número de turno:* #{participant.AssignedTurn}");
-        sb.AppendLine($"🗓 *Semana en curso:* #{targetWeek} de {tanda.TotalWeeks}");
-        sb.AppendLine($"💵 *Abono semanal:* ${amount:N2} MXN");
+        sb.AppendLine($"Hola {clientName}, te escribimos de *{storeName}* para recordarte tu Tanda de *{productName}*{variantInfo}.");
+        sb.AppendLine($"*Tu número de turno:* #{participant.AssignedTurn}");
+        sb.AppendLine($"*Semana en curso:* #{targetWeek} de {tanda.TotalWeeks}");
+        sb.AppendLine($"*Abono semanal:* ${amount:N2} MXN");
 
         if (hasPaid)
         {
-            sb.AppendLine("✅ *Estado:* Tu abono de esta semana ya está registrado. ¡Muchas gracias por tu puntualidad!");
+            sb.AppendLine("*Estado:* Tu abono de esta semana ya está registrado. ¡Muchas gracias por tu puntualidad!");
         }
         else
         {
-            sb.AppendLine("⏳ *Estado:* Pendiente de abono.");
-            sb.AppendLine("Cuando realices tu transferencia, entra a tu enlace personal y sube la foto de tu comprobante para aplicarlo rapidísimo 📸💖.");
+            sb.AppendLine("*Estado:* Pendiente de abono.");
+            sb.AppendLine("Cuando realices tu transferencia, entra a tu enlace personal y sube la foto de tu comprobante para aplicarlo rapidísimo.");
         }
 
         if (isWinner)
         {
-            sb.AppendLine("🎁 *¡FELICIDADES! Esta semana te corresponde la ENTREGA de tu tanda.* Nos coordinamos para tu entrega 📦✨.");
+            sb.AppendLine("*¡FELICIDADES! Esta semana te corresponde la ENTREGA de tu tanda.* Nos coordinamos para tu entrega.");
         }
 
         var tokenToShare = !string.IsNullOrWhiteSpace(participant.PublicAccessToken)
@@ -1075,7 +1075,7 @@ public class TandaService : ITandaService
         if (!string.IsNullOrWhiteSpace(tokenToShare))
         {
             sb.AppendLine();
-            sb.AppendLine("🔗 *Consulta tu tanda y sube tu comprobante aquí:*");
+            sb.AppendLine("*Consulta tu tanda y sube tu comprobante aquí:*");
             sb.AppendLine(BuildPublicLink(tokenToShare));
         }
 

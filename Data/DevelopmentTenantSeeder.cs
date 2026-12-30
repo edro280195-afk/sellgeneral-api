@@ -218,10 +218,10 @@ public static class DevelopmentTenantSeeder
         }
 
         db.LoyaltyRewards.AddRange(
-            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "$50 de descuento", Description = "Aplica $50 menos en tu proximo pedido.", PointsCost = 100, Type = LoyaltyRewardType.FixedDiscount, Value = 50m, Icon = "💸", SortOrder = 1 },
-            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "Envio gratis", Description = "Te invitamos el envio de tu pedido.", PointsCost = 150, Type = LoyaltyRewardType.FreeShipping, Value = 0m, Icon = "🚚", SortOrder = 2 },
-            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "$100 de descuento", Description = "Aplica $100 menos en tu proximo pedido.", PointsCost = 200, Type = LoyaltyRewardType.FixedDiscount, Value = 100m, Icon = "💰", SortOrder = 3 },
-            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "Regalito sorpresa", Description = "Una sorpresita de Regi Bazar en tu pedido.", PointsCost = 300, Type = LoyaltyRewardType.Gift, Value = 0m, Icon = "🎁", SortOrder = 4 }
+            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "$50 de descuento", Description = "Aplica $50 menos en tu proximo pedido.", PointsCost = 100, Type = LoyaltyRewardType.FixedDiscount, Value = 50m, Icon = "tag", SortOrder = 1 },
+            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "Envio gratis", Description = "Te invitamos el envio de tu pedido.", PointsCost = 150, Type = LoyaltyRewardType.FreeShipping, Value = 0m, Icon = "truck", SortOrder = 2 },
+            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "$100 de descuento", Description = "Aplica $100 menos en tu proximo pedido.", PointsCost = 200, Type = LoyaltyRewardType.FixedDiscount, Value = 100m, Icon = "wallet", SortOrder = 3 },
+            new LoyaltyReward { BusinessId = DefaultBusinessId, Name = "Regalito sorpresa", Description = "Una sorpresita de Regi Bazar en tu pedido.", PointsCost = 300, Type = LoyaltyRewardType.Gift, Value = 0m, Icon = "gift", SortOrder = 4 }
         );
 
         await db.SaveChangesAsync(cancellationToken);

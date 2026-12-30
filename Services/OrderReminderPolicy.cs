@@ -49,7 +49,7 @@ public static class OrderReminderPolicy
         string clientName, DateTime targetAtUtc, string? note, DateTime nowUtc, TimeZoneInfo zone)
     {
         var name = string.IsNullOrWhiteSpace(clientName) ? "una clienta" : clientName.Trim();
-        var title = $"🔔 Entrega de {name}";
+        var title = $"Entrega de {name}";
 
         var targetLocal = TimeZoneInfo.ConvertTimeFromUtc(targetAtUtc, zone);
         var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, zone);
@@ -58,7 +58,7 @@ public static class OrderReminderPolicy
 
         var cleanNote = CleanNote(note);
         if (cleanNote != null)
-            body += $" 📝 {cleanNote}";
+            body += $" Nota: {cleanNote}";
 
         return (title, body);
     }

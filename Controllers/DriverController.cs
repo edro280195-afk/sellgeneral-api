@@ -435,7 +435,7 @@ public class DriverController : ControllerBase
 
             package.Status = PackageTrackingStatus.Loaded;
             package.LoadedAt = DateTime.UtcNow;
-            successMessage = $"Bolsa #{package.PackageNumber} cargada ✓";
+            successMessage = $"Bolsa #{package.PackageNumber} cargada.";
         }
         else if (req.Action.Equals("Deliver", StringComparison.OrdinalIgnoreCase))
         {
@@ -447,7 +447,7 @@ public class DriverController : ControllerBase
 
             package.Status = PackageTrackingStatus.Delivered;
             package.DeliveredAt = DateTime.UtcNow;
-            successMessage = $"Bolsa #{package.PackageNumber} entregada ✓";
+            successMessage = $"Bolsa #{package.PackageNumber} entregada.";
         }
         else if (req.Action.Equals("Return", StringComparison.OrdinalIgnoreCase))
         {
@@ -459,7 +459,7 @@ public class DriverController : ControllerBase
 
             package.Status = PackageTrackingStatus.Returned;
             package.ReturnedAt = DateTime.UtcNow;
-            successMessage = $"Bolsa #{package.PackageNumber} devuelta ↩️";
+            successMessage = $"Bolsa #{package.PackageNumber} devuelta.";
         }
         else
         {
@@ -647,7 +647,7 @@ public class DriverController : ControllerBase
             }
 
             // -----------------------------------------------------------
-            // 🎀 LÓGICA DE REGIPUNTOS (10 pts por cada $100)
+            // LÓGICA DE REGIPUNTOS (10 pts por cada $100)
             // -----------------------------------------------------------
             int puntosGanados = (int)(delivery.Order!.Total / 10m);
             if (puntosGanados > 0 && delivery.Order.Client != null)
@@ -675,7 +675,7 @@ public class DriverController : ControllerBase
         {
             await NotifySellersAsync(
                 route.BusinessId,
-                "💰 Pago Registrado por Repartidor",
+                "Pago Registrado por Repartidor",
                 $"Se ingresaron {amountCollectedByDriver:C} del pedido #{(delivery.Order!.OrderNumber > 0 ? delivery.Order.OrderNumber : delivery.Order.Id)} ({delivery.Order.Client?.Name})",
                 url: $"/orders/detail/{delivery.Order.Id}",
                 tag: "payment-received");
@@ -688,7 +688,7 @@ public class DriverController : ControllerBase
         await _hub.Clients.Group(SignalRGroupNames.Order(_tenant.ActiveBusinessId, delivery.Order.AccessToken)).SendAsync("DeliveryUpdate", new { Status = "Delivered" });
         await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, driverToken)).SendAsync("DeliveryStatusUpdate", new { delivery.Id, Status = "Delivered" });
 
-        // ✨ PROPAGACIÓN MAGISTRAL ADEMÁS AL GRUPO DE ADMINS
+        // Propagación al grupo de administradores
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new {
             OrderId = delivery.Order.Id,
             Status = "Delivered",
@@ -741,7 +741,7 @@ public class DriverController : ControllerBase
             ?? "Cliente";
         await NotifySellersAsync(
             route.BusinessId,
-            "⚠️ Entrega Fallida",
+            "Entrega Fallida",
             $"{clientName} no recibió el pedido: {req.Reason}",
             url: delivery.OrderId is int failedOrderId ? $"/orders/detail/{failedOrderId}" : "/routes",
             tag: "delivery-failed");
@@ -862,7 +862,7 @@ public class DriverController : ControllerBase
         {
             await NotifySellersAsync(
                 route.BusinessId,
-                "↩️ Bolsas devueltas al terminar ruta",
+                "Bolsas devueltas al terminar ruta",
                 $"{autoReturned} bolsa(s) regresaron sin entregar en la ruta #{routeId}. Revisa el inventario.",
                 url: "/seller/inventory",
                 tag: "packages-returned");
@@ -900,7 +900,7 @@ public class DriverController : ControllerBase
         _db.DriverExpenses.Add(expense);
         await _db.SaveChangesAsync();
 
-        // ✨ Notificar admin del gasto en tiempo real
+        // Notificar admin del gasto en tiempo real
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("ExpenseAdded", new {
             RouteId = route.Id,
             Amount = expense.Amount,
@@ -922,7 +922,7 @@ public class DriverController : ControllerBase
 
 
     // ═══════════════════════════════════════════
-    //  CHAT CHOFER ↔️ ADMIN
+    //  CHAT CHOFER - ADMIN
     // ═══════════════════════════════════════════
 
     [HttpGet("chat")]
@@ -971,7 +971,7 @@ public class DriverController : ControllerBase
     }
 
     // ═══════════════════════════════════════════
-    //  CHAT CHOFER ↔️ CLIENTA
+    //  CHAT CHOFER - CLIENTA
     // ═══════════════════════════════════════════
 
     [HttpGet("deliver/{deliveryId}/chat")]
@@ -1023,11 +1023,11 @@ public class DriverController : ControllerBase
 
         var msgDto = new { id = msg.Id, deliveryId = msg.DeliveryId, sender = msg.Sender, text = msg.Text, timestamp = msg.Timestamp };
 
-        // 🔔 ¡Ring ring! Le avisamos a la clienta por SignalR
+        // Le avisamos a la clienta por SignalR
         await _hub.Clients.Group(SignalRGroupNames.Order(_tenant.ActiveBusinessId, delivery.Order.AccessToken))
             .SendAsync("ReceiveClientChatMessage", msgDto);
 
-        // ✨ ADEMÁS PROPAGAMOS AL GRUPO DE ADMINS
+        // Además propagamos al grupo de administradores
         await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId))
             .SendAsync("ReceiveClientChatMessage", msgDto);
 

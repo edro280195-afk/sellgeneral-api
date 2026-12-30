@@ -25,11 +25,11 @@ var camiCredPath = Path.Combine(builder.Environment.ContentRootPath, "cami-voz-v
 if (File.Exists(camiCredPath))
 {
     Environment.SetEnvironmentVariable("GOOGLE_APPLICATION_CREDENTIALS", camiCredPath);
-    Console.WriteLine("✅ Credenciales de C.A.M.I. cargadas correctamente.");
+    Console.WriteLine("[CAMI] Credenciales de C.A.M.I. cargadas correctamente.");
 }
 else
 {
-    Console.WriteLine("⚠️ CUIDADO: No se encontró cami-voz-v2.json en la raíz.");
+    Console.WriteLine("[CAMI] ADVERTENCIA: No se encontró cami-voz-v2.json en la raíz.");
 }
 
 // ── 2. Firebase Admin SDK (FCM para Notificaciones Push Android) ──
@@ -65,7 +65,7 @@ try
             Credential = firebaseCredential
         });
         var firebaseProject = (firebaseCredential.UnderlyingCredential as Google.Apis.Auth.OAuth2.ServiceAccountCredential)?.ProjectId;
-        Console.WriteLine($"🔥 Motor de Firebase conectado con éxito (proyecto: {firebaseProject ?? "desconocido"}).");
+        Console.WriteLine($"[Firebase] Motor de Firebase conectado con éxito (proyecto: {firebaseProject ?? "desconocido"}).");
     }
     else
     {
@@ -74,7 +74,7 @@ try
         {
             Credential = GoogleCredential.GetApplicationDefault()
         });
-        Console.WriteLine("🔥 Motor de Firebase conectado (Fallback default).");
+        Console.WriteLine("[Firebase] Motor de Firebase conectado (Fallback default).");
     }
 }
 catch (Exception ex)
@@ -111,11 +111,11 @@ try
         var driversCredential = GoogleCredential.FromFile(driversCredPath);
         FirebaseApp.Create(new AppOptions { Credential = driversCredential }, FcmApps.DriversAppName);
         var driversProject = (driversCredential.UnderlyingCredential as Google.Apis.Auth.OAuth2.ServiceAccountCredential)?.ProjectId;
-        Console.WriteLine($"🔥 Firebase de choferes conectado (proyecto: {driversProject ?? "desconocido"}).");
+        Console.WriteLine($"[Firebase] Firebase de choferes conectado (proyecto: {driversProject ?? "desconocido"}).");
     }
     else
     {
-        Console.WriteLine("ℹ️ Sin credencial aparte para choferes: sus avisos FCM usan el mismo proyecto de Firebase que la app.");
+        Console.WriteLine("[Firebase] Sin credencial aparte para choferes: sus avisos FCM usan el mismo proyecto de Firebase que la app.");
     }
 }
 catch (Exception ex)
@@ -305,7 +305,7 @@ builder.Services.AddScoped<IExcelService, ExcelService>();
 builder.Services.AddScoped<ISuppliersService, SuppliersService>();
 builder.Services.AddScoped<IExpenseService, ExpenseService>();
 builder.Services.AddScoped<IPushNotificationService, PushNotificationService>();
-// 🔥 Aquí está el oro que te decía. Ya tienes la inyección lista.
+// Registro de FcmService y sus interfaces de notificación y diagnóstico.
 builder.Services.AddSingleton<FcmService>(sp => new FcmService(sp.GetRequiredService<ILogger<FcmService>>()));
 builder.Services.AddSingleton<IFcmService>(sp => sp.GetRequiredService<FcmService>());
 builder.Services.AddSingleton<IFcmDiagnostics>(sp => sp.GetRequiredService<FcmService>());
@@ -438,7 +438,7 @@ using (var scope = app.Services.CreateScope())
         .ToListAsync();
     if (pending.Count > 0)
     {
-        Console.WriteLine($"⚙️  Backfill de NormalizedName/Phone/Address para {pending.Count} clientas...");
+        Console.WriteLine($"[Startup] Backfill de NormalizedName/Phone/Address para {pending.Count} clientas...");
         foreach (var c in pending)
         {
             c.NormalizedName = TextNormalizer.NormalizeName(c.Name);
@@ -446,7 +446,7 @@ using (var scope = app.Services.CreateScope())
             c.NormalizedAddress = TextNormalizer.NormalizeAddress(c.Address);
         }
         await db.SaveChangesAsync();
-        Console.WriteLine("✅ Backfill de clientas completado.");
+        Console.WriteLine("[Startup] Backfill de clientas completado.");
     }
 
     // Migración única: el "abono" legacy (Order.AdvancePayment) se mueve al libro de pagos
@@ -456,7 +456,7 @@ using (var scope = app.Services.CreateScope())
     var ordersWithAdvance = await db.Orders.Where(o => o.AdvancePayment > 0).ToListAsync();
     if (ordersWithAdvance.Count > 0)
     {
-        Console.WriteLine($"⚙️  Migrando abono legacy de {ordersWithAdvance.Count} pedidos al libro de pagos...");
+        Console.WriteLine($"[Startup] Migrando abono legacy de {ordersWithAdvance.Count} pedidos al libro de pagos...");
         foreach (var o in ordersWithAdvance)
         {
             db.OrderPayments.Add(new EntregasApi.Models.OrderPayment
@@ -471,7 +471,7 @@ using (var scope = app.Services.CreateScope())
             o.AdvancePayment = 0;
         }
         await db.SaveChangesAsync();
-        Console.WriteLine("✅ Migración de abonos legacy completada.");
+        Console.WriteLine("[Startup] Migración de abonos legacy completada.");
     }
 #pragma warning restore CS0618
 
@@ -493,7 +493,7 @@ using (var scope = app.Services.CreateScope())
     if (accountsMissingOnboarding.Count > 0)
     {
         Console.WriteLine(
-            $"⚙️  Backfill de onboarding para {accountsMissingOnboarding.Count} cuentas existentes...");
+            $"[Startup] Backfill de onboarding para {accountsMissingOnboarding.Count} cuentas existentes...");
         foreach (var account in accountsMissingOnboarding)
         {
             if (account.SellerOnboardingCompletedAtUtc == null)
@@ -502,7 +502,7 @@ using (var scope = app.Services.CreateScope())
                 account.BuyerOnboardingCompletedAtUtc = account.CreatedAt;
         }
         await db.SaveChangesAsync();
-        Console.WriteLine("✅ Backfill de onboarding completado.");
+        Console.WriteLine("[Startup] Backfill de onboarding completado.");
     }
 
     // El catálogo de premios de RegiPuntos ya NO se siembra globalmente aquí: ahora es

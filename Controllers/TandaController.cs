@@ -417,7 +417,7 @@ public class TandaController : ControllerBase
         try
         {
             await _tandaService.ConfirmParticipantDeliveryAsync(id, cancellationToken);
-            return Ok(new { message = "¡Entrega de tanda confirmada! ✨" });
+            return Ok(new { message = "¡Entrega de tanda confirmada!" });
         }
         catch (Exception ex)
         {
@@ -463,7 +463,7 @@ public class TandaController : ControllerBase
         try
         {
             await _tandaService.ReorderParticipantsAsync(id, dto.ParticipantIds, cancellationToken);
-            return Ok(new { message = "Orden de participantes actualizado correctamente ✨" });
+            return Ok(new { message = "Orden de participantes actualizado correctamente." });
         }
         catch (Exception ex)
         {

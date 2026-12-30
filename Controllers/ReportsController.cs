@@ -40,7 +40,7 @@ public class ReportsController : ControllerBase
     {
         try
         {
-            // 🚀 EL BLINDAJE: Forzamos la fecha a UTC universal para evitar el enojo de Postgres
+            // EL BLINDAJE: Forzamos la fecha a UTC universal para evitar el enojo de Postgres
             var now = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Utc);
             var startOfMonth = DateTime.SpecifyKind(new DateTime(now.Year, now.Month, 1), DateTimeKind.Utc);
 
@@ -58,7 +58,7 @@ public class ReportsController : ControllerBase
                 .GroupBy(i => i.ProductName)
                 .Select(g => new { Name = g.Key, Qty = g.Sum(i => i.Quantity) })
                 .OrderByDescending(g => g.Qty)
-                .FirstOrDefault()?.Name ?? "Sorpresa ✨";
+                .FirstOrDefault()?.Name ?? "Sorpresa";
 
             // Nuevas clientas del mes
             var newClients = await _db.Clients
@@ -77,7 +77,7 @@ public class ReportsController : ControllerBase
         }
         catch (Exception ex)
         {
-            // 🚨 Si truena, que nos diga exactamente por qué en la consola, sin tirar la app entera
+            // Si truena, que nos diga exactamente por qué en la consola, sin tirar la app entera
             Console.WriteLine($"Error en GlowUp: {ex.Message}");
             return StatusCode(500, "Hubo un error al generar la magia. Revisa la consola del servidor.");
         }

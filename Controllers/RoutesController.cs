@@ -102,8 +102,8 @@ public class RoutesController : ControllerBase
                 {
                     code = "PACKAGES_REQUIRED",
                     message = withoutPackages.Count == 1
-                        ? $"El pedido de {withoutPackages[0].Client?.Name ?? "esta clienta"} no tiene bolsas capturadas. Agrégalas antes de mandarlo a ruta 🛍️"
-                        : $"{withoutPackages.Count} pedidos no tienen bolsas capturadas. Agrégalas antes de mandarlos a ruta 🛍️",
+                        ? $"El pedido de {withoutPackages[0].Client?.Name ?? "esta clienta"} no tiene bolsas capturadas. Agrégalas antes de mandarlo a ruta."
+                        : $"{withoutPackages.Count} pedidos no tienen bolsas capturadas. Agrégalas antes de mandarlos a ruta.",
                     orders = withoutPackages.Select(o => new
                     {
                         id = o.Id,
@@ -213,7 +213,7 @@ public class RoutesController : ControllerBase
             await _db.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            // 🔔 Aviso al chofer (después de commit). A las clientas NO se les avisa aquí: el
+            // Aviso al chofer (después de commit). A las clientas NO se les avisa aquí: el
             // "va en camino" le llega a cada una cuando de verdad es la siguiente de la lista
             // (DriverController: al iniciar la ruta, al avanzar a la siguiente parada, al
             // reordenar o al marcar en tránsito), no a todas a la vez al crear la ruta.
@@ -971,7 +971,7 @@ public class RoutesController : ControllerBase
         await _db.SaveChangesAsync();
 
         await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("RouteUpdated");
-        await NotifyRouteDriverAsync(route, "🔄 Ruta reordenada", $"El orden de entregas de {route.Name} fue actualizado.");
+        await NotifyRouteDriverAsync(route, "Ruta reordenada", $"El orden de entregas de {route.Name} fue actualizado.");
 
         return Ok(new { Message = "Orden actualizado correctamente" });
     }
@@ -1003,7 +1003,7 @@ public class RoutesController : ControllerBase
     }
 
     // ═══════════════════════════════════════════
-    //  MUTACIÓN ATÓMICA DE RUTA 🛠️
+    //  MUTACIÓN ATÓMICA DE RUTA
     // ═══════════════════════════════════════════
 
     [HttpPost("{id}/add-order")]
@@ -1323,7 +1323,7 @@ public class RoutesController : ControllerBase
         await _db.SaveChangesAsync();
 
         await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("RouteUpdated", new { id = route.Id });
-        await NotifyRouteDriverAsync(route, "📦 Parada eliminada de ruta",
+        await NotifyRouteDriverAsync(route, "Parada eliminada de ruta",
             order.OrderConsolidationId is int removedConsolidationId
                 ? $"Se eliminó la bolsa #{removedConsolidationId} completa de {route.Name}."
                 : $"Se eliminó un pedido de {route.Name}.",
@@ -1351,7 +1351,7 @@ public class RoutesController : ControllerBase
         await _db.SaveChangesAsync();
 
         await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("RouteUpdated", new { id = route.Id });
-        await NotifyRouteDriverAsync(route, "✨ Tanda eliminada de ruta",
+        await NotifyRouteDriverAsync(route, "Tanda eliminada de ruta",
             $"Se eliminó una tanda de {route.Name}.",
             new Dictionary<string, string> { { "action", "REFRESH_ROUTE" } });
 
@@ -1600,7 +1600,7 @@ public class RoutesController : ControllerBase
             try
             {
                 await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("RouteUpdated", new { id = route.Id });
-                await NotifyRouteDriverAsync(route, "🔄 Ruta actualizada", $"{route.Name} fue recompuesta.", new Dictionary<string, string> { { "action", "REFRESH_ROUTE" } });
+                await NotifyRouteDriverAsync(route, "Ruta actualizada", $"{route.Name} fue recompuesta.", new Dictionary<string, string> { { "action", "REFRESH_ROUTE" } });
             }
             catch (Exception ex) { _logger.LogWarning(ex, "Error notificando recompose"); }
 
@@ -1725,7 +1725,7 @@ public class RoutesController : ControllerBase
             {
                 await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, driverToken)).SendAsync("RouteDeleted", new { Message = $"La ruta '{routeName}' fue eliminada por el administrador." });
                 if (!string.IsNullOrEmpty(driverToken))
-                    await _push.NotifyDriverFcmAsync(driverToken, "🚫 Ruta cancelada", $"La ruta {routeName} fue eliminada.");
+                    await _push.NotifyDriverFcmAsync(driverToken, "Ruta cancelada", $"La ruta {routeName} fue eliminada.");
             }
             catch { }
 

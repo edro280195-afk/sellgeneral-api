@@ -116,7 +116,7 @@ public class PublicTandaController : ControllerBase
             {
                 await _push.SendNotificationToBusinessOwnersAsync(
                     result.BusinessId,
-                    "💖 Nuevo comprobante de tanda",
+                    "Nuevo comprobante de tanda",
                     $"{result.ParticipantName} envió su comprobante de la semana {result.Proof.WeekNumber}.",
                     url: $"/admin/tandas/{result.TandaId}",
                     tag: "tanda-payment-proof");
@@ -160,14 +160,14 @@ public class PublicTandaController : ControllerBase
 <head>
     <meta charset=""UTF-8"">
     <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
-    <title>Tanda No Encontrada 💖</title>
+    <title>Tanda No Encontrada</title>
     <script src=""https://cdn.tailwindcss.com""></script>
 </head>
 <body class=""bg-pink-50 min-h-screen flex items-center justify-center font-sans p-4"">
     <div class=""bg-white p-8 rounded-3xl shadow-xl max-w-sm text-center border border-pink-100"">
-        <div class=""text-6xl mb-4"">🔍</div>
+        <div class=""w-16 h-16 mx-auto mb-4 rounded-2xl bg-pink-100 text-pink-600 flex items-center justify-center"" aria-hidden=""true""><svg class=""w-8 h-8"" viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round""><circle cx=""11"" cy=""11"" r=""8""/><path d=""m21 21-4.35-4.35""/></svg></div>
         <h2 class=""text-2xl font-black text-pink-900 mb-2"">Tanda no encontrada</h2>
-        <p class=""text-pink-600 text-sm"">Verifica que el enlace sea correcto o solicita uno nuevo a tu vendedora. 🎀</p>
+        <p class=""text-pink-600 text-sm"">Verifica que el enlace sea correcto o solicita uno nuevo a tu vendedora.</p>
     </div>
 </body>
 </html>", "text/html");
@@ -183,7 +183,7 @@ public class PublicTandaController : ControllerBase
                     </div>
                 </div>
                 <span class=""px-3 py-1 rounded-full text-xs font-black {(p.HasPaidCurrentWeek ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}"">
-                    {(p.HasPaidCurrentWeek ? "💖 Pagado" : "⏳ Pendiente")}
+                    {(p.HasPaidCurrentWeek ? "Pagado" : "Pendiente")}
                 </span>
             </div>"));
 
@@ -192,21 +192,21 @@ public class PublicTandaController : ControllerBase
 <head>
     <meta charset=""UTF-8"">
     <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
-    <title>{tanda.Name} - Neni's App 🎀</title>
+    <title>{tanda.Name} - Neni's App</title>
     <script src=""https://cdn.tailwindcss.com""></script>
 </head>
 <body class=""bg-gradient-to-b from-pink-50 via-rose-50 to-purple-50 min-h-screen text-stone-800 p-4 sm:p-6"">
     <div class=""max-w-md mx-auto pt-6 space-y-6"">
         <div class=""text-center"">
-            <div class=""text-5xl mb-2"">🎀</div>
+            <div class=""w-14 h-14 mx-auto mb-3 rounded-2xl bg-pink-100 text-pink-600 flex items-center justify-center"" aria-hidden=""true""><svg class=""w-7 h-7"" viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""m17 2 4 4-4 4""/><path d=""M3 11v-1a4 4 0 0 1 4-4h14""/><path d=""m7 22-4-4 4-4""/><path d=""M21 13v1a4 4 0 0 1-4 4H3""/></svg></div>
             <h1 class=""text-3xl font-black text-pink-600 tracking-tight mb-1"">{tanda.Name}</h1>
-            <p class=""text-rose-500 font-medium text-sm"">¡Creciendo juntas en grupo! ✨</p>
+            <p class=""text-rose-500 font-medium text-sm"">¡Creciendo juntas en grupo!</p>
         </div>
         <div class=""bg-white/90 rounded-[2.5rem] p-6 shadow-xl border border-pink-100 text-center space-y-3"">
             <p class=""text-[10px] font-black text-pink-400 uppercase tracking-widest"">Estado de la Tanda</p>
             <div class=""text-4xl font-black text-pink-950"">Semana {tanda.CurrentWeek} de {tanda.TotalWeeks}</div>
             <div class=""bg-pink-100/60 px-4 py-2 rounded-2xl inline-block text-xs font-black text-pink-700 border border-pink-200"">
-                💰 Abono Semanal: ${tanda.WeeklyAmount:N2} MXN
+                Abono Semanal: ${tanda.WeeklyAmount:N2} MXN
             </div>
         </div>
         <div class=""bg-white/90 rounded-[2.5rem] p-6 shadow-xl border border-pink-100 space-y-3"">

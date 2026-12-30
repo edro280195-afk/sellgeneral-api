@@ -41,7 +41,7 @@ public interface IBuyerNotificationService
 
     /// <summary>
     /// Cuenta las notificaciones no leídas del destinatario indicado. Se usa
-    /// para el badge en el Home (icono 🔔 con punto rojo).
+    /// para el badge en el Home (icono de campana con punto rojo).
     /// </summary>
     Task<int> CountUnreadAsync(
         int accountId,
