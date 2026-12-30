@@ -185,6 +185,49 @@ public class OrdersControllerTests
         Assert.Equal(360m, (await ctx.Orders.SingleAsync(o => o.Id == order.Id)).Total);
     }
 
+    [Fact]
+    public async Task AddPayment_ClearsDeliveredWithoutPaymentOnlyWhenFullyPaid()
+    {
+        using var ctx = TestDbContextFactory.Create();
+        var order = await SeedOrderAsync(ctx);
+        order.Status = OrderStatus.Delivered;
+        order.Subtotal = 400m;
+        order.ShippingCost = 0m;
+        order.Total = 400m;
+        order.DeliveredWithoutPayment = true;
+        order.DeliveredWithoutPaymentAt = DateTime.UtcNow.AddHours(-2);
+        await ctx.SaveChangesAsync();
+        var controller = CreateControllerWithBusiness(ctx);
+
+        // Abono parcial: sigue marcado como entregado sin liquidar
+        var partialResult = await controller.AddPayment(
+            order.Id,
+            new AddPaymentRequest { Amount = 150m, Method = "Efectivo", RegisteredBy = "Admin", Notes = "Abono 1" });
+        Assert.IsType<OkObjectResult>(partialResult.Result);
+
+        ctx.ChangeTracker.Clear();
+        var afterPartial = await ctx.Orders.Include(o => o.Payments).SingleAsync(o => o.Id == order.Id);
+        Assert.True(afterPartial.DeliveredWithoutPayment);
+        Assert.Equal(250m, afterPartial.BalanceDue);
+
+        // Pago final desde Por Cobrar: liquida saldo y limpia DeliveredWithoutPayment
+        var finalResult = await controller.AddPayment(
+            order.Id,
+            new AddPaymentRequest { Amount = 250m, Method = "Transferencia", RegisteredBy = "Admin", Notes = "Liquidación" });
+        Assert.IsType<OkObjectResult>(finalResult.Result);
+
+        ctx.ChangeTracker.Clear();
+        var afterFull = await ctx.Orders.Include(o => o.Payments).SingleAsync(o => o.Id == order.Id);
+        Assert.False(afterFull.DeliveredWithoutPayment);
+        Assert.Null(afterFull.DeliveredWithoutPaymentAt);
+        Assert.Equal(0m, afterFull.BalanceDue);
+
+        var unpaidResult = await controller.GetUnpaid();
+        var unpaidOk = Assert.IsType<OkObjectResult>(unpaidResult.Result);
+        var unpaidList = Assert.IsType<List<OrderSummaryDto>>(unpaidOk.Value);
+        Assert.DoesNotContain(unpaidList, o => o.Id == order.Id);
+    }
+
     private static OrdersController CreateControllerWithBusiness(AppDbContext ctx) => new(
         ctx,
         null!,

@@ -1015,8 +1015,8 @@ public class OrdersController : ControllerBase
 
         var topClients = orders
             .Where(o => o.Client != null && o.Status == Models.OrderStatus.Delivered)
-            .GroupBy(o => o.Client!.Name)
-            .Select(g => new TopClientDto(g.Key, g.Count(), g.Sum(o => o.Total)))
+            .GroupBy(o => new { o.Client!.Id, o.Client.Name })
+            .Select(g => new TopClientDto(g.Key.Name, g.Count(), g.Sum(o => o.Total), g.Key.Id))
             .OrderByDescending(c => c.TotalSpent)
             .Take(10)
             .ToList();
@@ -1741,32 +1741,43 @@ public class OrdersController : ControllerBase
         };
 
         _db.OrderPayments.Add(payment);
+
+        // Si el pedido había sido entregado sin cobro y con este pago queda liquidado, limpiamos la bandera de adeudo.
+        if (order.DeliveredWithoutPayment && currentBalance - req.Amount <= 0.01m)
+        {
+            order.DeliveredWithoutPayment = false;
+            order.DeliveredWithoutPaymentAt = null;
+        }
+
         await _db.SaveChangesAsync();
 
         // ✨ Sincronización Admin-a-Admin
-        await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new {
-            OrderId = id,
-            Status = order.Status.ToString(),
-            PaymentAdded = true,
-            Amount = req.Amount,
-            UpdatedBy = "Admin"
-        });
-
-        // ✨ Notificar al conductor: el saldo a cobrar cambió
-        if (order.DeliveryRouteId.HasValue)
+        if (_hub != null && _tenant != null)
         {
-            var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
-            if (route != null)
+            await _hub.Clients.Group(SignalRGroupNames.Admins(_tenant.ActiveBusinessId)).SendAsync("DeliveryUpdate", new {
+                OrderId = id,
+                Status = order.Status.ToString(),
+                PaymentAdded = true,
+                Amount = req.Amount,
+                UpdatedBy = "Admin"
+            });
+
+            // ✨ Notificar al conductor: el saldo a cobrar cambió
+            if (order.DeliveryRouteId.HasValue)
             {
-                var totalPaid = order.Payments.Sum(p => p.Amount);
-                var balanceDue = Math.Max(0, order.Total - totalPaid);
-                await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("OrderDataChanged", new {
-                    OrderId = id,
-                    ClientName = order.Client?.Name ?? "",
-                    NewTotal = order.Total,
-                    BalanceDue = balanceDue,
-                    ChangeType = "payment"
-                });
+                var route = await _db.DeliveryRoutes.FindAsync(order.DeliveryRouteId.Value);
+                if (route != null)
+                {
+                    var totalPaid = order.Payments.Sum(p => p.Amount);
+                    var balanceDue = Math.Max(0, order.Total - totalPaid);
+                    await _hub.Clients.Group(SignalRGroupNames.Route(_tenant.ActiveBusinessId, route.DriverToken)).SendAsync("OrderDataChanged", new {
+                        OrderId = id,
+                        ClientName = order.Client?.Name ?? "",
+                        NewTotal = order.Total,
+                        BalanceDue = balanceDue,
+                        ChangeType = "payment"
+                    });
+                }
             }
         }
 
@@ -2140,7 +2151,14 @@ public class OrdersController : ControllerBase
             RegisteredBy = "Admin (Confirmado)",
             Notes = noteParts.Count > 0 ? string.Join(" | ", noteParts) : "Confirmado por la vendedora"
         };
+        var balanceBeforePayment = order.BalanceDue;
         _db.OrderPayments.Add(payment);
+
+        if (order.DeliveredWithoutPayment && balanceBeforePayment - report.Amount <= 0.01m)
+        {
+            order.DeliveredWithoutPayment = false;
+            order.DeliveredWithoutPaymentAt = null;
+        }
 
         if (order.Status is Models.OrderStatus.Pending or Models.OrderStatus.Postponed)
         {

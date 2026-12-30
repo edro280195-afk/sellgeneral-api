@@ -799,7 +799,7 @@ public record ReportDto(
 
 public record TopProductDto(string Name, int Quantity, decimal Revenue);
 public record DailyCountDto(string Date, int Count, decimal Amount);
-public record TopClientDto(string Name, int Orders, decimal TotalSpent);
+public record TopClientDto(string Name, int Orders, decimal TotalSpent, int? ClientId = null);
 public record SupplierSummaryDto(string Name, decimal TotalInvested, int InvestmentCount);
 
 // ── Glow Up (IG Story) ──
