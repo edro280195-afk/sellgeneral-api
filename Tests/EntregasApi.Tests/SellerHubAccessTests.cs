@@ -119,6 +119,7 @@ public class SellerHubAccessTests
         public required Business B { get; init; }
         public required Dictionary<string, ClaimsPrincipal?> Users { get; init; }
         public RecordingGroupManager Groups { get; } = new();
+        private IEntitlementService Entitlements { get; } = new FullEntitlementService();
 
         public void Dispose() => Ctx.Dispose();
 
@@ -132,11 +133,11 @@ public class SellerHubAccessTests
             yield return ("TrackingHub", () => Tracking(user).JoinAdminGroup());
         }
 
-        public DeliveryHub Delivery(ClaimsPrincipal? user) => Wire(new DeliveryHub(Ctx, new StubTenant(1), null!), user);
-        public LogisticsHub Logistics(ClaimsPrincipal? user) => Wire(new LogisticsHub(Ctx, new StubTenant(1)), user);
-        public OrderHub Orders(ClaimsPrincipal? user) => Wire(new OrderHub(Ctx, new StubTenant(1)), user);
-        public TrackingHub Tracking(ClaimsPrincipal? user) => Wire(new TrackingHub(Ctx, new StubTenant(1)), user);
-        public LiveHub Live(ClaimsPrincipal? user) => Wire(new LiveHub(Ctx, new StubTenant(1)), user);
+        public DeliveryHub Delivery(ClaimsPrincipal? user) => Wire(new DeliveryHub(Ctx, new StubTenant(1), Entitlements), user);
+        public LogisticsHub Logistics(ClaimsPrincipal? user) => Wire(new LogisticsHub(Ctx, new StubTenant(1), Entitlements), user);
+        public OrderHub Orders(ClaimsPrincipal? user) => Wire(new OrderHub(Ctx, new StubTenant(1), Entitlements), user);
+        public TrackingHub Tracking(ClaimsPrincipal? user) => Wire(new TrackingHub(Ctx, new StubTenant(1), Entitlements), user);
+        public LiveHub Live(ClaimsPrincipal? user) => Wire(new LiveHub(Ctx, new StubTenant(1), Entitlements), user);
 
         private THub Wire<THub>(THub hub, ClaimsPrincipal? user) where THub : Hub
         {
@@ -247,5 +248,38 @@ public class SellerHubAccessTests
     {
         public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+    }
+
+    private sealed class FullEntitlementService : IEntitlementService
+    {
+        public Task<bool> HasFeatureAsync(Feature feature, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        public Task<int> GetLimitAsync(LimitKey limitKey, CancellationToken cancellationToken = default) =>
+            Task.FromResult(int.MaxValue);
+
+        public Task<string> EffectivePlanTierAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(PlanTiers.Pro);
+
+        public Task<SubscriptionSnapshot> GetSubscriptionSnapshotAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SubscriptionSnapshot(
+                PlanTiers.Pro,
+                PlanTiers.Pro,
+                SubscriptionStatus.Active,
+                null,
+                null,
+                null,
+                null,
+                false,
+                0,
+                3));
+
+        public Task EnsureWithinLimitAsync(
+            LimitKey limitKey,
+            int currentCount,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<Feature>> GetEnabledFeaturesAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<Feature>>(Array.Empty<Feature>());
     }
 }

@@ -19,7 +19,7 @@ public class DeliveryHub : TenantAwareHubBase
     public DeliveryHub(
         AppDbContext db,
         ICurrentTenant currentTenant,
-        IEntitlementService entitlements) : base(db, currentTenant)
+        IEntitlementService entitlements) : base(db, currentTenant, entitlements)
     {
         _entitlements = entitlements;
     }
@@ -31,7 +31,7 @@ public class DeliveryHub : TenantAwareHubBase
         var businessId = await ResolveSellerBusinessFromJwtAsync(businessIdHeader);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Admins(businessId.Value));
         return true;
     }
@@ -44,7 +44,7 @@ public class DeliveryHub : TenantAwareHubBase
         var businessId = await ResolveBusinessByDriverTokenAsync(driverToken);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Route(businessId.Value, driverToken));
         return true;
     }
@@ -54,7 +54,7 @@ public class DeliveryHub : TenantAwareHubBase
     {
         var businessId = await ResolveBusinessByDriverTokenAsync(driverToken);
         if (businessId is null) return;
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return;
 
         // Broadcast to admins (de este tenant)
         await Clients.Group(SignalRGroupNames.Admins(businessId.Value))
@@ -76,7 +76,7 @@ public class DeliveryHub : TenantAwareHubBase
         var businessId = await ResolveBusinessByOrderTokenAsync(accessToken);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Order(businessId.Value, accessToken));
 
         // Si el pedido está en una ruta activa, también suscribe a Tracking_
@@ -106,10 +106,28 @@ public class DeliveryHub : TenantAwareHubBase
         // El nombre del grupo YA viene prefijado por el caller (controller), que
         // conoce el BusinessId. Si llega un nombre sin prefijo, lo rechazamos
         // para no permitir que un cliente mande eventos a otros tenants.
-        if (string.IsNullOrWhiteSpace(groupName) || !groupName.StartsWith("t", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(groupName) ||
+            groupName.Length < 3 ||
+            groupName[0] != 't')
         {
             return;
         }
+
+        var separatorIndex = groupName.IndexOf('_');
+        if (separatorIndex <= 1 ||
+            !int.TryParse(groupName.AsSpan(1, separatorIndex - 1), out var businessId))
+        {
+            return;
+        }
+
+        var requestedBusinessId = Context.GetHttpContext()?.Request.Headers["X-Business-Id"].FirstOrDefault();
+        var sellerBusinessId = await ResolveSellerBusinessFromJwtAsync(requestedBusinessId, Context.ConnectionAborted);
+        if (sellerBusinessId != businessId ||
+            !await EnsureSubscriptionFullAsync(businessId))
+        {
+            return;
+        }
+
         await Clients.Group(groupName).SendAsync("ReceiveMessage", message);
     }
 }

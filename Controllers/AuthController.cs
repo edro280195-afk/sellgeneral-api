@@ -211,7 +211,7 @@ public class AuthController : ControllerBase
     [HttpDelete("me")]
     [Authorize(Policy = AuthorizationPolicies.AuthenticatedAccount)]
     [SkipTenantResolution]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [EnableRateLimiting(SecurityRateLimitPolicies.AccountDeletion)]
     public async Task<IActionResult> DeleteMyAccount(
         CancellationToken cancellationToken = default)

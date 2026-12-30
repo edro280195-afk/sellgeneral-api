@@ -1,5 +1,3 @@
-using Microsoft.AspNetCore.Authorization;
-
 namespace EntregasApi.Services;
 
 public sealed class SubscriptionLockMiddleware
@@ -19,21 +17,41 @@ public sealed class SubscriptionLockMiddleware
         var endpoint = context.GetEndpoint();
         var isPublicShareLink = IsPublicShareLinkRequest(context);
         if (HttpMethods.IsOptions(context.Request.Method) ||
-            (!isPublicShareLink && ShouldSkip(context, endpoint, currentTenant)) ||
-            (isPublicShareLink && !currentTenant.IsResolved))
+            endpoint is null ||
+            !currentTenant.IsResolved ||
+            endpoint.Metadata.GetMetadata<AllowSubscriptionRecoveryAttribute>() is not null)
         {
             await _next(context);
             return;
         }
 
         var snapshot = await entitlements.GetSubscriptionSnapshotAsync(context.RequestAborted);
-        if (!snapshot.IsLocked)
+        if (string.Equals(
+                snapshot.AccessLevel,
+                SubscriptionAccessLevelNames.Full,
+                StringComparison.Ordinal))
         {
             await _next(context);
             return;
         }
 
-        if (isPublicShareLink)
+        var isReadOnlyRequest =
+            !IsSignalRRequest(context) &&
+            (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method));
+
+        if (string.Equals(
+                snapshot.AccessLevel,
+                SubscriptionAccessLevelNames.ReadOnly,
+                StringComparison.Ordinal) && isReadOnlyRequest)
+        {
+            await _next(context);
+            return;
+        }
+
+        if (string.Equals(
+                snapshot.AccessLevel,
+                SubscriptionAccessLevelNames.BillingOnly,
+                StringComparison.Ordinal) && isPublicShareLink)
         {
             context.Response.StatusCode = StatusCodes.Status410Gone;
             if (context.Request.GetTypedHeaders().Accept?.Any(
@@ -58,16 +76,24 @@ public sealed class SubscriptionLockMiddleware
         context.Response.StatusCode = StatusCodes.Status402PaymentRequired;
         await context.Response.WriteAsJsonAsync(new
         {
-            error = "subscription_locked",
+            error = string.Equals(
+                snapshot.AccessLevel,
+                SubscriptionAccessLevelNames.ReadOnly,
+                StringComparison.Ordinal)
+                ? "subscription_read_only"
+                : "subscription_locked",
             effectivePlan = snapshot.EffectivePlanTier,
             planTier = snapshot.PlanTier,
+            accessLevel = snapshot.AccessLevel,
             subscriptionStatus = snapshot.SubscriptionStatus.ToString(),
             snapshot.TrialEndsAt,
             snapshot.CurrentPeriodEndsAt,
             snapshot.PendingPlanTier,
             snapshot.PendingPlanEffectiveAt,
             snapshot.IsLocked,
-            snapshot.DaysLeft
+            snapshot.DaysLeft,
+            snapshot.NextRestrictionAt,
+            snapshot.HoursUntilNextRestriction
         }, context.RequestAborted);
     }
 
@@ -113,33 +139,8 @@ public sealed class SubscriptionLockMiddleware
         </html>
         """;
 
-    private static bool ShouldSkip(
-        HttpContext context,
-        Endpoint? endpoint,
-        ICurrentTenant currentTenant)
+    private static bool IsSignalRRequest(HttpContext context)
     {
-        if (endpoint is null)
-        {
-            return true;
-        }
-
-        if (endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null ||
-            endpoint.Metadata.GetMetadata<BypassSubscriptionLockAttribute>() is not null)
-        {
-            return true;
-        }
-
-        var requiresAuthorization = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Count > 0;
-        if (!requiresAuthorization)
-        {
-            return true;
-        }
-
-        if (context.User.Identity?.IsAuthenticated != true || !currentTenant.IsResolved)
-        {
-            return true;
-        }
-
-        return false;
+        return context.Request.Path.StartsWithSegments("/hubs");
     }
 }

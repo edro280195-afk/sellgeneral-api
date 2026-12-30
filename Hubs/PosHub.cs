@@ -11,7 +11,10 @@ namespace EntregasApi.Hubs;
 /// </summary>
 public class PosHub : TenantAwareHubBase
 {
-    public PosHub(AppDbContext db, ICurrentTenant currentTenant) : base(db, currentTenant) { }
+    public PosHub(
+        AppDbContext db,
+        ICurrentTenant currentTenant,
+        IEntitlementService entitlements) : base(db, currentTenant, entitlements) { }
 
     public async Task<bool> JoinOrderGroup(int orderId)
     {
@@ -20,7 +23,7 @@ public class PosHub : TenantAwareHubBase
         var businessId = await ResolveBusinessByOrderIdAsync(orderId);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(
             Context.ConnectionId,
             SignalRGroupNames.PosOrder(businessId.Value, orderId));
@@ -33,6 +36,8 @@ public class PosHub : TenantAwareHubBase
         var businessId = await ResolveBusinessByOrderIdAsync(orderId);
         if (businessId is null) return;
 
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return;
+
         await Groups.RemoveFromGroupAsync(
             Context.ConnectionId,
             SignalRGroupNames.PosOrder(businessId.Value, orderId));
@@ -43,7 +48,7 @@ public class PosHub : TenantAwareHubBase
         var businessId = await ResolveBusinessFromJwtAsync(businessIdHeader);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(
             Context.ConnectionId,
             SignalRGroupNames.PosNodriza(businessId.Value));

@@ -58,7 +58,7 @@ public class BrandController : ControllerBase
     /// efectivo. Asi el panel se tematiza sin hacer 3+ requests.
     /// </summary>
     [HttpGet("me")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [Authorize(
         Policy = AuthorizationPolicies.BusinessMember,
         AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
@@ -90,13 +90,19 @@ public class BrandController : ControllerBase
                 snapshot.CurrentPeriodEndsAt,
                 snapshot.IsLocked,
                 snapshot.DaysLeft,
-                snapshot.PastDueGraceDays),
+                snapshot.PastDueGraceDays,
+                snapshot.AccessLevel,
+                snapshot.SubscriptionPeriodMonths,
+                snapshot.PastDueReadOnlyAfterHours,
+                snapshot.PastDueFullLockAfterHours,
+                snapshot.NextRestrictionAt,
+                snapshot.HoursUntilNextRestriction,
+                snapshot.HasRecoverablePreapproval),
             features.Select(f => f.ToString()).ToList()));
     }
 
     /// <summary>Sube el logo del negocio a Cloudinary (carpeta "{slug}/brand").</summary>
     [HttpPost("brand/logo")]
-    [BypassSubscriptionLock]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     [RequestSizeLimit(MaxLogoBytes)]
     public async Task<ActionResult<BrandAssetDto>> UploadLogo(
@@ -108,7 +114,6 @@ public class BrandController : ControllerBase
 
     /// <summary>Sube el banner del negocio a Cloudinary (carpeta "{slug}/brand").</summary>
     [HttpPost("brand/banner")]
-    [BypassSubscriptionLock]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     [RequestSizeLimit(MaxBannerBytes)]
     public async Task<ActionResult<BrandAssetDto>> UploadBanner(
@@ -120,7 +125,6 @@ public class BrandController : ControllerBase
 
     /// <summary>Edita el nombre del negocio y los colores de la marca.</summary>
     [HttpPut("brand")]
-    [BypassSubscriptionLock]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<BrandDto>> UpdateBrand(
         [FromBody] UpdateBrandRequest request,
@@ -181,7 +185,6 @@ public class BrandController : ControllerBase
     }
 
     [HttpGet("payment-settings")]
-    [BypassSubscriptionLock]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<MercadoPagoPaymentSettingsDto>> GetPaymentSettings(
         CancellationToken cancellationToken)
@@ -196,7 +199,6 @@ public class BrandController : ControllerBase
     }
 
     [HttpPut("payment-settings")]
-    [BypassSubscriptionLock]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<MercadoPagoPaymentSettingsDto>> UpdatePaymentSettings(
         [FromBody] UpdateMercadoPagoPaymentSettingsRequest request,

@@ -60,7 +60,8 @@ public interface IMercadoPagoSubscriptionService
         string preapprovalId,
         string planTier,
         SubscriptionPeriodicity periodicity,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? cardTokenId = null);
 
     /// <summary>
     /// Cancela un preapproval en MP. La suscripcion sigue activa hasta

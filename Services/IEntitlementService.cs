@@ -12,7 +12,14 @@ public sealed record SubscriptionSnapshot(
     DateTime? PendingPlanEffectiveAt,
     bool IsLocked,
     int DaysLeft,
-    int PastDueGraceDays);
+    int PastDueGraceDays,
+    string AccessLevel = SubscriptionAccessLevelNames.Full,
+    int SubscriptionPeriodMonths = 1,
+    int PastDueReadOnlyAfterHours = 24,
+    int PastDueFullLockAfterHours = 72,
+    DateTime? NextRestrictionAt = null,
+    int? HoursUntilNextRestriction = null,
+    bool HasRecoverablePreapproval = false);
 
 public interface IEntitlementService
 {

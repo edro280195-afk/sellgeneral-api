@@ -26,7 +26,6 @@ public class BusinessPayoutAccountsController : ControllerBase
     }
 
     [HttpGet]
-    [BypassSubscriptionLock]
     public async Task<ActionResult<List<PayoutAccountDto>>> List(
         CancellationToken cancellationToken)
     {
@@ -45,7 +44,6 @@ public class BusinessPayoutAccountsController : ControllerBase
     }
 
     [HttpPost]
-    [BypassSubscriptionLock]
     public async Task<ActionResult<PayoutAccountDto>> Create(
         [FromBody] CreatePayoutAccountRequest request,
         CancellationToken cancellationToken)
@@ -119,7 +117,6 @@ public class BusinessPayoutAccountsController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
-    [BypassSubscriptionLock]
     public async Task<ActionResult<PayoutAccountDto>> Update(
         int id,
         [FromBody] UpdatePayoutAccountRequest request,
@@ -214,7 +211,6 @@ public class BusinessPayoutAccountsController : ControllerBase
     }
 
     [HttpDelete("{id:int}")]
-    [BypassSubscriptionLock]
     public async Task<IActionResult> Delete(
         int id,
         CancellationToken cancellationToken)

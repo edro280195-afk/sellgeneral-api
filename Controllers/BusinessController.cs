@@ -23,6 +23,7 @@ public class BusinessController : ControllerBase
     private readonly ICurrentAccount _currentAccount;
     private readonly ICurrentTenant _currentTenant;
     private readonly IEntitlementService _entitlements;
+    private readonly IMercadoPagoSubscriptionService _mp;
     private readonly IConfiguration _configuration;
     private readonly TimeProvider _timeProvider;
     private readonly ISellerTrialPolicy _sellerTrialPolicy;
@@ -33,6 +34,7 @@ public class BusinessController : ControllerBase
         ICurrentAccount currentAccount,
         ICurrentTenant currentTenant,
         IEntitlementService entitlements,
+        IMercadoPagoSubscriptionService mp,
         IConfiguration configuration,
         TimeProvider timeProvider,
         ISellerTrialPolicy sellerTrialPolicy,
@@ -42,6 +44,7 @@ public class BusinessController : ControllerBase
         _currentAccount = currentAccount;
         _currentTenant = currentTenant;
         _entitlements = entitlements;
+        _mp = mp;
         _configuration = configuration;
         _timeProvider = timeProvider;
         _sellerTrialPolicy = sellerTrialPolicy;
@@ -201,7 +204,7 @@ public class BusinessController : ControllerBase
 
     [HttpGet("account-status")]
     [HttpGet("subscription/status")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<SubscriptionAccountStateDto>> GetAccountStatus(
         CancellationToken cancellationToken)
@@ -210,7 +213,7 @@ public class BusinessController : ControllerBase
     }
 
     [HttpGet("web/account-status")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     public async Task<ActionResult<SubscriptionAccountStateDto>> GetWebAccountStatus(
         CancellationToken cancellationToken)
@@ -221,7 +224,6 @@ public class BusinessController : ControllerBase
 
     [HttpPut("subscription/plan")]
     [HttpPost("subscription/plan")]
-    [BypassSubscriptionLock]
     [Authorize(Policy = AuthorizationPolicies.Owner)]
     public async Task<ActionResult<SubscriptionAccountStateDto>> ChangePlan(
         [FromBody] ChangePlanRequest request,
@@ -244,6 +246,47 @@ public class BusinessController : ControllerBase
         }
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
+        if (business.SubscriptionStatus is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing) ||
+            string.IsNullOrWhiteSpace(business.PreapprovalId) ||
+            string.Equals(business.PreapprovalStatus, "cancelled", StringComparison.OrdinalIgnoreCase) ||
+            business.SubscriptionStatus == SubscriptionStatus.Active &&
+            (business.CurrentPeriodEndsAt is null || business.CurrentPeriodEndsAt <= now) ||
+            business.SubscriptionStatus == SubscriptionStatus.Trialing &&
+            (business.TrialEndsAt is null || business.TrialEndsAt <= now))
+        {
+            return Conflict(new
+            {
+                error = "subscription_payment_required",
+                message = "Actualiza el pago de tu suscripción antes de cambiar de plan."
+            });
+        }
+
+        var periodicity = business.SubscriptionPeriodMonths switch
+        {
+            3 => SubscriptionPeriodicity.Quarterly,
+            12 => SubscriptionPeriodicity.Annual,
+            _ => SubscriptionPeriodicity.Monthly
+        };
+
+        MercadoPagoPreapproval updatedPreapproval;
+        try
+        {
+            updatedPreapproval = await _mp.UpdatePreapprovalAsync(
+                business.PreapprovalId,
+                targetPlanTier,
+                periodicity,
+                cancellationToken);
+        }
+        catch (MercadoPagoSubscriptionException ex)
+        {
+            _logger.LogWarning(ex, "No se pudo cambiar el plan de la suscripcion del negocio {BusinessId}", business.Id);
+            return StatusCode(StatusCodes.Status502BadGateway, new
+            {
+                error = "subscription_provider_error",
+                message = "Mercado Pago no pudo actualizar la suscripción. Intenta de nuevo."
+            });
+        }
+
         var currentRank = PlanCatalog.GetRank(business.PlanTier);
         var targetRank = PlanCatalog.GetRank(targetPlanTier);
         var isDowngradeWithFuturePeriod =
@@ -263,6 +306,7 @@ public class BusinessController : ControllerBase
             business.PendingPlanEffectiveAt = null;
         }
 
+        business.PreapprovalStatus = updatedPreapproval.Status;
         await _db.SaveChangesAsync(cancellationToken);
         return Ok(await BuildCurrentStateDtoAsync(cancellationToken));
     }
@@ -281,7 +325,14 @@ public class BusinessController : ControllerBase
             snapshot.PendingPlanEffectiveAt,
             snapshot.IsLocked,
             snapshot.DaysLeft,
-            snapshot.PastDueGraceDays);
+            snapshot.PastDueGraceDays,
+            snapshot.AccessLevel,
+            snapshot.SubscriptionPeriodMonths,
+            snapshot.PastDueReadOnlyAfterHours,
+            snapshot.PastDueFullLockAfterHours,
+            snapshot.NextRestrictionAt,
+            snapshot.HoursUntilNextRestriction,
+            snapshot.HasRecoverablePreapproval);
     }
 
     private async Task RecoverWebTrialDeniedByDeviceConflictAsync(

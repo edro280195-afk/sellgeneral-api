@@ -387,25 +387,38 @@ public class PaymentsWebhookController : ControllerBase
         switch (preapproval.Status?.ToLowerInvariant())
         {
             case "authorized":
-                business.SubscriptionStatus = SubscriptionStatus.Active;
-                business.CancellationEffectiveAt = null;
-                business.TrialEndsAt = null;
-                if (preapproval.NextPaymentDate is not null)
+                var now = _timeProvider.GetUtcNow().UtcDateTime;
+                var trialStillActive =
+                    business.SubscriptionStatus == SubscriptionStatus.Trialing &&
+                    business.TrialEndsAt is not null &&
+                    business.TrialEndsAt > now;
+                if (business.SubscriptionStatus == SubscriptionStatus.Active || trialStillActive)
                 {
-                    business.CurrentPeriodEndsAt = preapproval.NextPaymentDate;
-                }
-                else if (business.CurrentPeriodEndsAt is null)
-                {
-                    business.CurrentPeriodEndsAt = SubscriptionController.ComputeNextPeriodEnd(
-                        _timeProvider.GetUtcNow().UtcDateTime,
-                        MonthsToPeriodicity(business.SubscriptionPeriodMonths));
+                    if (!trialStillActive)
+                    {
+                        business.SubscriptionStatus = SubscriptionStatus.Active;
+                        business.CancellationEffectiveAt = null;
+                        business.TrialEndsAt = null;
+                    }
                 }
                 break;
 
             case "paused":
                 // Pausa: mantenemos el periodo actual pero marcamos PastDue
-                // para que 1.2 aplique la gracia antes de bloquear.
-                business.SubscriptionStatus = SubscriptionStatus.PastDue;
+                // para que 1.2 aplique la gracia antes de bloquear. Repetir
+                // eventos no reinicia el reloj de gracia.
+                if (business.SubscriptionStatus != SubscriptionStatus.Canceled)
+                {
+                    if (business.SubscriptionStatus != SubscriptionStatus.PastDue)
+                    {
+                        var pausedAt = _timeProvider.GetUtcNow().UtcDateTime;
+                        business.CurrentPeriodEndsAt = business.CurrentPeriodEndsAt is DateTime existingEnd &&
+                                                       existingEnd < pausedAt
+                            ? existingEnd
+                            : pausedAt;
+                    }
+                    business.SubscriptionStatus = SubscriptionStatus.PastDue;
+                }
                 break;
 
             case "cancelled":
@@ -457,19 +470,34 @@ public class PaymentsWebhookController : ControllerBase
         {
             case "approved":
             case "processed":
-                business.SubscriptionStatus = SubscriptionStatus.Active;
-                business.CancellationEffectiveAt = null;
-                if (invoice.DateCreated is not null)
+                var wasCanceled = business.SubscriptionStatus == SubscriptionStatus.Canceled;
+                if (!wasCanceled)
                 {
-                    business.CurrentPeriodEndsAt = SubscriptionController.ComputeNextPeriodEnd(
-                        invoice.DateCreated.Value,
-                        MonthsToPeriodicity(business.SubscriptionPeriodMonths));
+                    business.SubscriptionStatus = SubscriptionStatus.Active;
+                    business.CancellationEffectiveAt = null;
+                }
+                business.TrialEndsAt = null;
+                business.CurrentPeriodEndsAt = SubscriptionController.ComputeNextPeriodEnd(
+                    invoice.DateCreated ?? _timeProvider.GetUtcNow().UtcDateTime,
+                    MonthsToPeriodicity(business.SubscriptionPeriodMonths));
+                if (wasCanceled)
+                {
+                    business.CancellationEffectiveAt = business.CurrentPeriodEndsAt;
                 }
                 break;
 
             case "rejected":
             case "failed":
-                business.SubscriptionStatus = SubscriptionStatus.PastDue;
+                if (business.SubscriptionStatus != SubscriptionStatus.Canceled)
+                {
+                    if (business.SubscriptionStatus != SubscriptionStatus.PastDue)
+                    {
+                        business.CurrentPeriodEndsAt = invoice.DateCreated
+                            ?? _timeProvider.GetUtcNow().UtcDateTime;
+                    }
+                    business.SubscriptionStatus = SubscriptionStatus.PastDue;
+                    business.TrialEndsAt = null;
+                }
                 break;
         }
 

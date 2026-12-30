@@ -10,7 +10,10 @@ namespace EntregasApi.Hubs;
 /// </summary>
 public class LogisticsHub : TenantAwareHubBase
 {
-    public LogisticsHub(AppDbContext db, ICurrentTenant currentTenant) : base(db, currentTenant) { }
+    public LogisticsHub(
+        AppDbContext db,
+        ICurrentTenant currentTenant,
+        IEntitlementService entitlements) : base(db, currentTenant, entitlements) { }
 
     public async Task<bool> JoinRouteGroup(string driverToken)
     {
@@ -19,7 +22,7 @@ public class LogisticsHub : TenantAwareHubBase
         var businessId = await ResolveBusinessByDriverTokenAsync(driverToken);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Route(businessId.Value, driverToken));
         return true;
     }
@@ -30,7 +33,7 @@ public class LogisticsHub : TenantAwareHubBase
         var businessId = await ResolveSellerBusinessFromJwtAsync(businessIdHeader);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Admins(businessId.Value));
         return true;
     }
@@ -40,6 +43,8 @@ public class LogisticsHub : TenantAwareHubBase
         if (string.IsNullOrWhiteSpace(driverToken)) return;
         var businessId = await ResolveBusinessByDriverTokenAsync(driverToken);
         if (businessId is null) return;
+
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return;
 
         await Groups.RemoveFromGroupAsync(
             Context.ConnectionId,

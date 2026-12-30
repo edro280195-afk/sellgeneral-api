@@ -335,7 +335,8 @@ public class SubscriptionMpWebhookTests
 
         public virtual Task<MercadoPagoPreapproval> UpdatePreapprovalAsync(
             string preapprovalId, string planTier, SubscriptionPeriodicity periodicity,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? cardTokenId = null)
             => throw new NotImplementedException();
 
         public virtual Task<MercadoPagoPreapproval> CancelPreapprovalAsync(

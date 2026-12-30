@@ -92,7 +92,8 @@ public sealed class MercadoPagoSubscriptionService : IMercadoPagoSubscriptionSer
         string preapprovalId,
         string planTier,
         SubscriptionPeriodicity periodicity,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? cardTokenId = null)
     {
         var amount = PlanCatalog.GetPeriodAmount(planTier, periodicity);
         var body = new Dictionary<string, object?>
@@ -105,6 +106,12 @@ public sealed class MercadoPagoSubscriptionService : IMercadoPagoSubscriptionSer
                 ["currency_id"] = _options.Currency
             }
         };
+
+        if (!string.IsNullOrWhiteSpace(cardTokenId))
+        {
+            body["card_token_id"] = cardTokenId;
+            body["status"] = "authorized";
+        }
 
         var response = await SendAsync<MpPreapprovalResponse>(
             HttpMethod.Put,

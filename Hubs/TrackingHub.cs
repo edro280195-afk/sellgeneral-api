@@ -11,7 +11,10 @@ namespace EntregasApi.Hubs;
 /// </summary>
 public class TrackingHub : TenantAwareHubBase
 {
-    public TrackingHub(AppDbContext db, ICurrentTenant currentTenant) : base(db, currentTenant) { }
+    public TrackingHub(
+        AppDbContext db,
+        ICurrentTenant currentTenant,
+        IEntitlementService entitlements) : base(db, currentTenant, entitlements) { }
 
     public async Task<bool> JoinOrder(string accessToken)
     {
@@ -20,7 +23,7 @@ public class TrackingHub : TenantAwareHubBase
         var businessId = await ResolveBusinessByOrderTokenAsync(accessToken);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Order(businessId.Value, accessToken));
         return true;
     }
@@ -31,7 +34,7 @@ public class TrackingHub : TenantAwareHubBase
         var businessId = await ResolveSellerBusinessFromJwtAsync(businessIdHeader);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Admins(businessId.Value));
         return true;
     }
@@ -43,7 +46,7 @@ public class TrackingHub : TenantAwareHubBase
         var businessId = await ResolveBusinessByDriverTokenAsync(driverToken);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Route(businessId.Value, driverToken));
         return true;
     }

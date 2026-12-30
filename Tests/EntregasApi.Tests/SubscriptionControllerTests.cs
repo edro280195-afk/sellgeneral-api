@@ -484,7 +484,8 @@ internal sealed class StubMpPlatform : IMercadoPagoSubscriptionService
 
     public Task<MercadoPagoPreapproval> UpdatePreapprovalAsync(
         string preapprovalId, string planTier, SubscriptionPeriodicity periodicity,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? cardTokenId = null)
     {
         UpdateCalls.Add(new UpdateCall(preapprovalId, planTier, periodicity));
         if (UpdateException is not null) throw UpdateException;

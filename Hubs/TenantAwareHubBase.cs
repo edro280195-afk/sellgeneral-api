@@ -23,11 +23,16 @@ public abstract class TenantAwareHubBase : Hub
 
     protected AppDbContext Db { get; }
     protected ICurrentTenant CurrentTenant { get; }
+    private readonly IEntitlementService _entitlements;
 
-    protected TenantAwareHubBase(AppDbContext db, ICurrentTenant currentTenant)
+    protected TenantAwareHubBase(
+        AppDbContext db,
+        ICurrentTenant currentTenant,
+        IEntitlementService entitlements)
     {
         Db = db;
         CurrentTenant = currentTenant;
+        _entitlements = entitlements;
     }
 
     /// <summary>
@@ -156,6 +161,24 @@ public abstract class TenantAwareHubBase : Hub
     {
         Context.Items[BusinessIdKey] = businessId;
         CurrentTenant.SetBusiness(businessId);
+    }
+
+    /// <summary>
+    /// Revalida el acceso en cada método del hub. El middleware HTTP solo ve
+    /// el handshake; una conexión SignalR ya abierta necesita su propia
+    /// comprobación para que no sobreviva al cambio de estado de la cuenta.
+    /// </summary>
+    protected async Task<bool> EnsureSubscriptionFullAsync(int businessId)
+    {
+        SetBusiness(businessId);
+        var snapshot = await _entitlements.GetSubscriptionSnapshotAsync(Context.ConnectionAborted);
+        if (string.Equals(snapshot.AccessLevel, SubscriptionAccessLevelNames.Full, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        Context.Abort();
+        return false;
     }
 
     /// <summary>

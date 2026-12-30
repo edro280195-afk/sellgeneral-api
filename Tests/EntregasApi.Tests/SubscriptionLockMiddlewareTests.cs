@@ -29,7 +29,7 @@ public class SubscriptionLockMiddlewareTests
     }
 
     [Fact]
-    public async Task BypassSubscriptionLock_AllowsNextMiddleware()
+    public async Task ExplicitSubscriptionRecoveryEndpoint_AllowsNextMiddleware()
     {
         var nextCalled = false;
         var middleware = new SubscriptionLockMiddleware(_ =>
@@ -37,7 +37,7 @@ public class SubscriptionLockMiddlewareTests
             nextCalled = true;
             return Task.CompletedTask;
         });
-        var context = CreateContext(new AuthorizeAttribute(), new BypassSubscriptionLockAttribute());
+        var context = CreateContext(new AuthorizeAttribute(), new AllowSubscriptionRecoveryAttribute());
         var tenant = new TestCurrentTenant(10);
         var entitlements = new FakeEntitlementService(isLocked: true);
 
@@ -56,7 +56,7 @@ public class SubscriptionLockMiddlewareTests
             return Task.CompletedTask;
         });
         var context = CreateContext(new AllowAnonymousAttribute());
-        var tenant = new TestCurrentTenant(10);
+        var tenant = new TestCurrentTenant(10, isResolved: false);
         var entitlements = new FakeEntitlementService(isLocked: true);
 
         await middleware.InvokeAsync(context, tenant, entitlements);
@@ -81,13 +81,14 @@ public class SubscriptionLockMiddlewareTests
 
     private sealed class TestCurrentTenant : ICurrentTenant
     {
-        public TestCurrentTenant(int businessId)
+        public TestCurrentTenant(int businessId, bool isResolved = true)
         {
             ActiveBusinessId = businessId;
+            IsResolved = isResolved;
         }
 
         public int ActiveBusinessId { get; private set; }
-        public bool IsResolved => true;
+        public bool IsResolved { get; }
         public void SetBusiness(int businessId) => ActiveBusinessId = businessId;
     }
 
@@ -128,7 +129,10 @@ public class SubscriptionLockMiddlewareTests
                 null,
                 _isLocked,
                 0,
-                3));
+                3,
+                _isLocked
+                    ? SubscriptionAccessLevelNames.BillingOnly
+                    : SubscriptionAccessLevelNames.Full));
         }
 
         public Task EnsureWithinLimitAsync(

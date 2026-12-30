@@ -12,7 +12,10 @@ namespace EntregasApi.Hubs;
 /// </summary>
 public class LiveHub : TenantAwareHubBase
 {
-    public LiveHub(AppDbContext db, ICurrentTenant currentTenant) : base(db, currentTenant)
+    public LiveHub(
+        AppDbContext db,
+        ICurrentTenant currentTenant,
+        IEntitlementService entitlements) : base(db, currentTenant, entitlements)
     {
     }
 
@@ -24,7 +27,7 @@ public class LiveHub : TenantAwareHubBase
         var businessId = await ResolveSellerBusinessFromJwtAsync(businessIdHeader);
         if (businessId is null) return false;
 
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Live(businessId.Value));
         return true;
     }
@@ -38,7 +41,7 @@ public class LiveHub : TenantAwareHubBase
     {
         var businessId = await ResolveSellerBusinessFromJwtAsync(businessIdHeader);
         if (businessId is null) return false;
-        SetBusiness(businessId.Value);
+        if (!await EnsureSubscriptionFullAsync(businessId.Value)) return false;
 
         var product = await Db.Products.AsNoTracking()
             .Where(p => p.Id == productId && p.BusinessId == businessId.Value && p.IsActive)
@@ -86,7 +89,7 @@ public class LiveHub : TenantAwareHubBase
                 .AnyAsync(f => f.AccountId == accountId.Value && f.BusinessId == businessId && f.UnfollowedAt == null);
         if (!hasAccess) return false;
 
-        SetBusiness(businessId);
+        if (!await EnsureSubscriptionFullAsync(businessId)) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, SignalRGroupNames.Live(businessId));
         return true;
     }

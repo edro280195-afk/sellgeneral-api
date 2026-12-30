@@ -11,6 +11,8 @@ public class EntitlementService : IEntitlementService
     private readonly ICurrentBusiness _currentBusiness;
     private readonly TimeProvider _timeProvider;
     private readonly int _pastDueGraceDays;
+    private readonly int _pastDueReadOnlyAfterHours;
+    private readonly int _pastDueFullLockAfterHours;
     private SubscriptionSnapshot? _cachedSnapshot;
     private PlanDefinition? _cachedPlan;
 
@@ -23,7 +25,17 @@ public class EntitlementService : IEntitlementService
         _db = db;
         _currentBusiness = currentBusiness;
         _timeProvider = timeProvider;
-        _pastDueGraceDays = Math.Max(0, configuration.GetValue<int?>("Subscriptions:PastDueGraceDays") ?? 3);
+        _pastDueGraceDays = Math.Clamp(
+            configuration.GetValue<int?>("Subscriptions:PastDueGraceDays") ?? 3,
+            0,
+            30);
+        _pastDueReadOnlyAfterHours = Math.Clamp(
+            configuration.GetValue<int?>("Subscriptions:PastDueReadOnlyAfterHours") ?? 24,
+            0,
+            720);
+        _pastDueFullLockAfterHours = Math.Max(
+            _pastDueReadOnlyAfterHours,
+            _pastDueGraceDays * 24);
     }
 
     public async Task<bool> HasFeatureAsync(
@@ -60,6 +72,11 @@ public class EntitlementService : IEntitlementService
         var status = await RecalculateStatusIfNeededAsync(business, now, cancellationToken);
         var effectivePlanTier = ResolveEffectivePlanTier(business, status, now);
         var daysLeft = CalculateDaysLeft(status, business.TrialEndsAt, business.CurrentPeriodEndsAt, now);
+        var accessLevel = ResolveAccessLevel(business, status, now);
+        var nextRestrictionAt = ResolveNextRestrictionAt(business, status, accessLevel, now);
+        int? hoursUntilNextRestriction = nextRestrictionAt is null
+            ? null
+            : Math.Max(0, (int)Math.Ceiling((nextRestrictionAt.Value - now).TotalHours));
 
         _cachedSnapshot = new SubscriptionSnapshot(
             effectivePlanTier,
@@ -71,9 +88,17 @@ public class EntitlementService : IEntitlementService
                 ? null
                 : PlanCatalog.Normalize(business.PendingPlanTier),
             business.PendingPlanEffectiveAt,
-            string.Equals(effectivePlanTier, PlanTiers.Locked, StringComparison.Ordinal),
+            string.Equals(accessLevel, SubscriptionAccessLevelNames.BillingOnly, StringComparison.Ordinal),
             daysLeft,
-            _pastDueGraceDays);
+            _pastDueGraceDays,
+            accessLevel,
+            business.SubscriptionPeriodMonths,
+            _pastDueReadOnlyAfterHours,
+            _pastDueFullLockAfterHours,
+            nextRestrictionAt,
+            hoursUntilNextRestriction,
+            !string.IsNullOrWhiteSpace(business.PreapprovalId) &&
+            !string.Equals(business.PreapprovalStatus, "cancelled", StringComparison.OrdinalIgnoreCase));
 
         return _cachedSnapshot;
     }
@@ -120,16 +145,20 @@ public class EntitlementService : IEntitlementService
         DateTime now,
         CancellationToken cancellationToken)
     {
-        var shouldExpire =
+        var shouldStartPastDueFromTrial =
             business.SubscriptionStatus == SubscriptionStatus.Trialing &&
             business.TrialEndsAt is not null &&
             business.TrialEndsAt <= now;
 
-        shouldExpire |=
+        var shouldMarkPastDue =
+            business.SubscriptionStatus == SubscriptionStatus.Active &&
+            (business.CurrentPeriodEndsAt is null || business.CurrentPeriodEndsAt <= now);
+
+        var shouldExpirePastDue =
             business.SubscriptionStatus == SubscriptionStatus.PastDue &&
             !IsWithinPastDueGrace(business.CurrentPeriodEndsAt, now);
 
-        if (!shouldExpire)
+        if (!shouldStartPastDueFromTrial && !shouldMarkPastDue && !shouldExpirePastDue)
         {
             return business.SubscriptionStatus;
         }
@@ -137,13 +166,36 @@ public class EntitlementService : IEntitlementService
         var tracked = await _db.Businesses
             .FirstOrDefaultAsync(b => b.Id == business.Id, cancellationToken);
 
-        if (tracked is not null && tracked.SubscriptionStatus != SubscriptionStatus.Expired)
+        if (tracked is not null)
         {
-            tracked.SubscriptionStatus = SubscriptionStatus.Expired;
-            await _db.SaveChangesAsync(cancellationToken);
+            if (shouldExpirePastDue)
+            {
+                tracked.SubscriptionStatus = SubscriptionStatus.Expired;
+                await _db.SaveChangesAsync(cancellationToken);
+                return SubscriptionStatus.Expired;
+            }
+
+            if (shouldStartPastDueFromTrial)
+            {
+                tracked.SubscriptionStatus = SubscriptionStatus.PastDue;
+                tracked.CurrentPeriodEndsAt = tracked.TrialEndsAt ?? now;
+                tracked.TrialEndsAt = null;
+                await _db.SaveChangesAsync(cancellationToken);
+                return SubscriptionStatus.PastDue;
+            }
+
+            if (shouldMarkPastDue && tracked.SubscriptionStatus == SubscriptionStatus.Active)
+            {
+                tracked.SubscriptionStatus = SubscriptionStatus.PastDue;
+                tracked.CurrentPeriodEndsAt ??= now;
+                await _db.SaveChangesAsync(cancellationToken);
+                return SubscriptionStatus.PastDue;
+            }
         }
 
-        return SubscriptionStatus.Expired;
+        return shouldStartPastDueFromTrial || shouldMarkPastDue
+            ? SubscriptionStatus.PastDue
+            : SubscriptionStatus.Expired;
     }
 
     private string ResolveEffectivePlanTier(
@@ -159,11 +211,79 @@ public class EntitlementService : IEntitlementService
             SubscriptionStatus.Active
                 => PlanCatalog.Normalize(business.PlanTier),
 
-            SubscriptionStatus.PastDue when IsWithinPastDueGrace(business.CurrentPeriodEndsAt, now)
+            SubscriptionStatus.PastDue when ResolveAccessLevel(business, status, now) != SubscriptionAccessLevelNames.BillingOnly
+                => PlanCatalog.Normalize(business.PlanTier),
+
+            SubscriptionStatus.Canceled when IsCanceledPeriodStillPaid(business, now)
                 => PlanCatalog.Normalize(business.PlanTier),
 
             _ => PlanTiers.Locked
         };
+    }
+
+    private string ResolveAccessLevel(Business business, SubscriptionStatus status, DateTime now)
+    {
+        return status switch
+        {
+            SubscriptionStatus.Active => SubscriptionAccessLevelNames.Full,
+            SubscriptionStatus.Trialing when business.TrialEndsAt is not null && business.TrialEndsAt > now
+                => SubscriptionAccessLevelNames.Full,
+            SubscriptionStatus.PastDue => ResolvePastDueAccessLevel(business.CurrentPeriodEndsAt, now),
+            SubscriptionStatus.Canceled when IsCanceledPeriodStillPaid(business, now)
+                => SubscriptionAccessLevelNames.Full,
+            _ => SubscriptionAccessLevelNames.BillingOnly
+        };
+    }
+
+    private string ResolvePastDueAccessLevel(DateTime? failedAt, DateTime now)
+    {
+        if (failedAt is null)
+        {
+            return SubscriptionAccessLevelNames.BillingOnly;
+        }
+
+        var elapsedHours = Math.Max(0, (now - failedAt.Value).TotalHours);
+        if (elapsedHours < _pastDueReadOnlyAfterHours)
+        {
+            return SubscriptionAccessLevelNames.Full;
+        }
+
+        if (elapsedHours < _pastDueFullLockAfterHours)
+        {
+            return SubscriptionAccessLevelNames.ReadOnly;
+        }
+
+        return SubscriptionAccessLevelNames.BillingOnly;
+    }
+
+    private DateTime? ResolveNextRestrictionAt(
+        Business business,
+        SubscriptionStatus status,
+        string accessLevel,
+        DateTime now)
+    {
+        if (status == SubscriptionStatus.PastDue && business.CurrentPeriodEndsAt is DateTime failedAt)
+        {
+            return accessLevel switch
+            {
+                SubscriptionAccessLevelNames.Full => failedAt.AddHours(_pastDueReadOnlyAfterHours),
+                SubscriptionAccessLevelNames.ReadOnly => failedAt.AddHours(_pastDueFullLockAfterHours),
+                _ => null
+            };
+        }
+
+        if (status == SubscriptionStatus.Canceled && IsCanceledPeriodStillPaid(business, now))
+        {
+            return business.CancellationEffectiveAt ?? business.CurrentPeriodEndsAt;
+        }
+
+        return null;
+    }
+
+    private static bool IsCanceledPeriodStillPaid(Business business, DateTime now)
+    {
+        var paidUntil = business.CancellationEffectiveAt ?? business.CurrentPeriodEndsAt;
+        return paidUntil is not null && paidUntil > now;
     }
 
     private int CalculateDaysLeft(
@@ -191,8 +311,15 @@ public class EntitlementService : IEntitlementService
     private bool IsWithinPastDueGrace(DateTime? currentPeriodEndsAt, DateTime now)
     {
         return currentPeriodEndsAt is not null
-               && currentPeriodEndsAt.Value.AddDays(_pastDueGraceDays) > now;
+               && currentPeriodEndsAt.Value.AddHours(_pastDueFullLockAfterHours) > now;
     }
+}
+
+public static class SubscriptionAccessLevelNames
+{
+    public const string Full = "Full";
+    public const string ReadOnly = "ReadOnly";
+    public const string BillingOnly = "BillingOnly";
 }
 
 public sealed class EntitlementLimitExceededException : InvalidOperationException

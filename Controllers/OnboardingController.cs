@@ -12,7 +12,6 @@ namespace EntregasApi.Controllers;
 [Route("api/onboarding")]
 [Authorize(Policy = AuthorizationPolicies.AuthenticatedAccount)]
 [SkipTenantResolution]
-[BypassSubscriptionLock]
 public sealed class OnboardingController : ControllerBase
 {
     private readonly AppDbContext _db;

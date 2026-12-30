@@ -42,7 +42,7 @@ public class FeatureGateWiringTests
     }
 
     [Fact]
-    public void BusinessLifecycleEndpoints_HaveExpectedBypassMetadata()
+    public void BusinessLifecycleEndpoints_HaveExpectedRecoveryMetadata()
     {
         var create = typeof(BusinessController).GetMethod(nameof(BusinessController.CreateBusiness))
             ?? throw new InvalidOperationException("No se encontro BusinessController.CreateBusiness.");
@@ -58,8 +58,8 @@ public class FeatureGateWiringTests
                 .Cast<AuthorizeAttribute>()
                 .Single()
                 .Policy);
-        Assert.NotNull(status.GetCustomAttributes(typeof(BypassSubscriptionLockAttribute), inherit: true).SingleOrDefault());
-        Assert.NotNull(changePlan.GetCustomAttributes(typeof(BypassSubscriptionLockAttribute), inherit: true).SingleOrDefault());
+        Assert.NotNull(status.GetCustomAttributes(typeof(AllowSubscriptionRecoveryAttribute), inherit: true).SingleOrDefault());
+        Assert.Null(changePlan.GetCustomAttributes(typeof(AllowSubscriptionRecoveryAttribute), inherit: true).SingleOrDefault());
     }
 
     [Fact]

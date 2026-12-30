@@ -49,7 +49,7 @@ public class SubscriptionController : ControllerBase
     /// para tokenizar la tarjeta del owner. NUNCA es la del tenant.
     /// </summary>
     [HttpGet("preapproval/public-key")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [Authorize(Policy = AuthorizationPolicies.Admin)]
     public ActionResult<PlatformMpPublicKeyDto> GetPlatformPublicKey()
     {
@@ -61,7 +61,7 @@ public class SubscriptionController : ControllerBase
     /// antes del registro para que la vendedora conozca el costo real.
     /// </summary>
     [HttpGet("pricing")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [AllowAnonymous]
     [SkipTenantResolution]
     public ActionResult<SubscriptionPricingDto> GetPricing()
@@ -91,11 +91,11 @@ public class SubscriptionController : ControllerBase
     }
 
     /// <summary>
-    /// Crea el preapproval de MP y deja la cuenta en estado Active.
+    /// Crea el preapproval de MP. El acceso se activa cuando MP confirma el pago.
     /// Idempotente: si ya hay un preapproval activo, lo actualiza.
     /// </summary>
     [HttpPost("preapproval")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [Authorize(Policy = AuthorizationPolicies.Owner)]
     public async Task<ActionResult<PreapprovalSummaryDto>> CreatePreapproval(
         [FromBody] CreatePreapprovalRequest request,
@@ -132,8 +132,57 @@ public class SubscriptionController : ControllerBase
         if (!string.IsNullOrWhiteSpace(business.PreapprovalId) &&
             !string.Equals(business.PreapprovalStatus, "cancelled", StringComparison.OrdinalIgnoreCase))
         {
+            var isPaymentRecovery =
+                (business.SubscriptionStatus is SubscriptionStatus.PastDue or SubscriptionStatus.Expired or SubscriptionStatus.Canceled) ||
+                (business.CurrentPeriodEndsAt is DateTime currentPeriodEndsAt && currentPeriodEndsAt <= now) ||
+                (business.SubscriptionStatus == SubscriptionStatus.Active && business.CurrentPeriodEndsAt is null) ||
+                (business.SubscriptionStatus == SubscriptionStatus.Trialing &&
+                 (business.TrialEndsAt is null || business.TrialEndsAt <= now));
+            if (isPaymentRecovery && string.IsNullOrWhiteSpace(request.CardTokenId))
+            {
+                return Conflict(new
+                {
+                    error = "payment_method_required",
+                    message = "Actualiza tu tarjeta para reanudar el cobro y recuperar el acceso."
+                });
+            }
+
+            if (isPaymentRecovery)
+            {
+                planTier = PlanCatalog.Normalize(business.PlanTier);
+                periodicity = business.SubscriptionPeriodMonths switch
+                {
+                    3 => SubscriptionPeriodicity.Quarterly,
+                    12 => SubscriptionPeriodicity.Annual,
+                    _ => SubscriptionPeriodicity.Monthly
+                };
+            }
+
             return await UpdateExistingPreapprovalAsync(
-                business, planTier, periodicity, cancellationToken);
+                business,
+                planTier,
+                periodicity,
+                request.CardTokenId,
+                cancellationToken);
+        }
+
+        var cardTokenId = request.CardTokenId?.Trim();
+        if (string.IsNullOrWhiteSpace(cardTokenId))
+        {
+            return BadRequest(new
+            {
+                error = "card_token_required",
+                message = "Agrega una tarjeta para iniciar la suscripción."
+            });
+        }
+
+        if (cardTokenId.Length > 500)
+        {
+            return BadRequest(new
+            {
+                error = "invalid_card_token",
+                message = "El token de tarjeta no es válido."
+            });
         }
 
         MercadoPagoPreapproval preapproval;
@@ -144,7 +193,7 @@ public class SubscriptionController : ControllerBase
                 planTier,
                 periodicity,
                 email,
-                string.IsNullOrWhiteSpace(request.CardTokenId) ? null : request.CardTokenId,
+                cardTokenId,
                 externalReference,
                 firstChargeDate: business.TrialEndsAt ?? now,
                 cancellationToken);
@@ -158,7 +207,7 @@ public class SubscriptionController : ControllerBase
             });
         }
 
-        ApplyPreapprovalToBusiness(business, planTier, periodicity, preapproval, now, isNew: true);
+        ApplyPreapprovalToBusiness(business, planTier, periodicity, preapproval, now);
         await _db.SaveChangesAsync(cancellationToken);
 
         return ToSummary(business, preapproval);
@@ -170,7 +219,7 @@ public class SubscriptionController : ControllerBase
     /// downgrade, se programa al fin del periodo actual.
     /// </summary>
     [HttpPut("preapproval")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [Authorize(Policy = AuthorizationPolicies.Owner)]
     public async Task<ActionResult<PreapprovalSummaryDto>> UpdatePreapproval(
         [FromBody] UpdatePreapprovalRequest request,
@@ -193,7 +242,26 @@ public class SubscriptionController : ControllerBase
             return NotFound(new { message = "Negocio no encontrado." });
         }
 
-        return await UpdateExistingPreapprovalAsync(business, planTier, periodicity, cancellationToken);
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        if (business.SubscriptionStatus is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing) ||
+            business.SubscriptionStatus == SubscriptionStatus.Active &&
+            (business.CurrentPeriodEndsAt is null || business.CurrentPeriodEndsAt <= now) ||
+            business.SubscriptionStatus == SubscriptionStatus.Trialing &&
+            (business.TrialEndsAt is null || business.TrialEndsAt <= now))
+        {
+            return Conflict(new
+            {
+                error = "payment_method_required",
+                message = "Actualiza tu tarjeta antes de cambiar el plan."
+            });
+        }
+
+        return await UpdateExistingPreapprovalAsync(
+            business,
+            planTier,
+            periodicity,
+            cardTokenId: null,
+            cancellationToken);
     }
 
     /// <summary>
@@ -202,7 +270,7 @@ public class SubscriptionController : ControllerBase
     /// en 1.2 cuando vence el trial).
     /// </summary>
     [HttpDelete("preapproval")]
-    [BypassSubscriptionLock]
+    [AllowSubscriptionRecovery]
     [Authorize(Policy = AuthorizationPolicies.Owner)]
     public async Task<ActionResult<PreapprovalSummaryDto>> CancelPreapproval(
         CancellationToken cancellationToken)
@@ -244,6 +312,7 @@ public class SubscriptionController : ControllerBase
         Business business,
         string planTier,
         SubscriptionPeriodicity periodicity,
+        string? cardTokenId,
         CancellationToken cancellationToken)
     {
         MercadoPagoPreapproval preapproval;
@@ -253,7 +322,8 @@ public class SubscriptionController : ControllerBase
                 business.PreapprovalId!,
                 planTier,
                 periodicity,
-                cancellationToken);
+                cancellationToken,
+                cardTokenId);
         }
         catch (MercadoPagoSubscriptionException ex)
         {
@@ -268,17 +338,18 @@ public class SubscriptionController : ControllerBase
         var newRank = PlanCatalog.GetRank(planTier);
         var isUpgrade = newRank > oldRank;
 
-        if (isUpgrade)
+        if (!string.IsNullOrWhiteSpace(cardTokenId))
+        {
+            // La recuperación solo vuelve a registrar la tarjeta del plan ya
+            // elegido; no deja cambios de plan pendientes.
+            business.PendingPlanTier = null;
+            business.PendingPlanEffectiveAt = null;
+        }
+        else if (isUpgrade)
         {
             business.PlanTier = planTier;
             business.PendingPlanTier = null;
             business.PendingPlanEffectiveAt = null;
-            // Si esta bloqueada, reactivamos al upgrade inmediato.
-            if (business.SubscriptionStatus is SubscriptionStatus.Expired or SubscriptionStatus.Canceled)
-            {
-                business.SubscriptionStatus = SubscriptionStatus.Active;
-                business.TrialEndsAt = null;
-            }
         }
         else
         {
@@ -301,21 +372,31 @@ public class SubscriptionController : ControllerBase
         string planTier,
         SubscriptionPeriodicity periodicity,
         MercadoPagoPreapproval preapproval,
-        DateTime now,
-        bool isNew)
+        DateTime now)
     {
+        var activeTrialEndsAt =
+            business.SubscriptionStatus == SubscriptionStatus.Trialing &&
+            business.TrialEndsAt is not null &&
+            business.TrialEndsAt > now
+                ? business.TrialEndsAt
+                : null;
+
         business.PlanTier = planTier;
         business.PreapprovalId = preapproval.Id;
         business.PayerEmail = preapproval.PayerEmail ?? business.PayerEmail;
         business.PreapprovalStatus = preapproval.Status;
-        business.SubscriptionStatus = SubscriptionStatus.Active;
-        business.TrialEndsAt = null;
+        business.SubscriptionStatus = activeTrialEndsAt is null
+            ? SubscriptionStatus.Expired
+            : SubscriptionStatus.Trialing;
+        business.TrialEndsAt = activeTrialEndsAt;
         business.CancellationEffectiveAt = null;
         business.PendingPlanTier = null;
         business.PendingPlanEffectiveAt = null;
         ApplyPeriodicity(business, periodicity);
-        business.CurrentPeriodEndsAt = preapproval.NextPaymentDate
-            ?? ComputeNextPeriodEnd(now, periodicity);
+        // Hasta que se confirme el primer cobro, el periodo empieza en la fecha
+        // de cargo (o al terminar la prueba), no en la siguiente renovación que
+        // Mercado Pago reporta para la suscripción.
+        business.CurrentPeriodEndsAt = activeTrialEndsAt;
     }
 
     private static void ApplyPeriodicity(Business business, SubscriptionPeriodicity periodicity)

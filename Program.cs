@@ -623,11 +623,6 @@ app.UseAuthorization();
 app.UseMiddleware<SubscriptionLockMiddleware>();
 
 // 5. Mapear endpoints
-app.UseMiddleware<TenantResolutionMiddleware>();
-app.UseAuthorization();
-app.UseMiddleware<SubscriptionLockMiddleware>();
-
-// 5. Mapear endpoints
 app.MapControllers();
 app.MapHub<DeliveryHub>("/hubs/delivery");
 app.MapHub<TrackingHub>("/hubs/tracking");

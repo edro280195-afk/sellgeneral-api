@@ -124,7 +124,14 @@ public record SubscriptionAccountStateDto(
     DateTime? PendingPlanEffectiveAt,
     bool IsLocked,
     int DaysLeft,
-    int PastDueGraceDays);
+    int PastDueGraceDays,
+    string AccessLevel,
+    int SubscriptionPeriodMonths,
+    int PastDueReadOnlyAfterHours,
+    int PastDueFullLockAfterHours,
+    DateTime? NextRestrictionAt,
+    int? HoursUntilNextRestriction,
+    bool HasRecoverablePreapproval);
 
 public record ChangePlanRequest(string PlanTier);
 
@@ -1840,7 +1847,14 @@ public record SubscriptionSummaryDto(
     DateTime? CurrentPeriodEndsAt,
     bool IsLocked,
     int DaysLeft,
-    int PastDueGraceDays);
+    int PastDueGraceDays,
+    string AccessLevel,
+    int SubscriptionPeriodMonths,
+    int PastDueReadOnlyAfterHours,
+    int PastDueFullLockAfterHours,
+    DateTime? NextRestrictionAt,
+    int? HoursUntilNextRestriction,
+    bool HasRecoverablePreapproval);
 
 public record BusinessMeDto(
     int Id,
