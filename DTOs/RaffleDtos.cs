@@ -327,3 +327,17 @@ public class TandaTurnAssignmentDto
     public int PreviousTurn { get; set; }
     public int NewTurn { get; set; }
 }
+
+public record TopBuyerRankingItemDto(
+    int ClientId,
+    string Name,
+    string Phone,
+    decimal TotalSpent,
+    int OrdersCount,
+    int TandasCount,
+    string Tag);
+
+public record TopBuyersRankingResponseDto(
+    int TotalOrders,
+    string PeriodLabel,
+    List<TopBuyerRankingItemDto> Buyers);

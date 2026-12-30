@@ -19,6 +19,14 @@ public interface IRaffleService
     Task<List<RaffleSummaryDto>> GetRaffleHistoryAsync();
     Task<TandaShuffleResultDto> ShuffleTandaTurnsAsync(Guid raffleId, SelectWinnerDto dto);
     Task<List<RaffleSummaryDto>> GetRafflesByTandaAsync(Guid tandaId);
+    Task<TopBuyersRankingResponseDto> GetTopBuyersRankingAsync(
+        int? year = null,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
+        bool allTime = false,
+        string sortBy = "amount",
+        bool includeBlacklist = false,
+        CancellationToken cancellationToken = default);
 }
 
 public class RaffleService : IRaffleService
@@ -866,5 +874,137 @@ public class RaffleService : IRaffleService
             TandaTurnsReshuffled = d.TandaTurnsReshuffled,
             Notes = d.Notes
         };
+    }
+
+    public async Task<TopBuyersRankingResponseDto> GetTopBuyersRankingAsync(
+        int? year = null,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
+        bool allTime = false,
+        string sortBy = "amount",
+        bool includeBlacklist = false,
+        CancellationToken cancellationToken = default)
+    {
+        var tz = ResolveMexicoTimeZone();
+        DateTime? fromUtc = null;
+        DateTime? toUtc = null;
+        string periodLabel;
+
+        if (allTime)
+        {
+            periodLabel = "Histórico completo";
+        }
+        else if (fromDate.HasValue || toDate.HasValue)
+        {
+            var startLocal = (fromDate ?? new DateTime(2000, 1, 1)).Date;
+            var endLocal = (toDate ?? TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date).Date;
+            fromUtc = ToMexicoUtc(startLocal, tz);
+            toUtc = ToMexicoUtc(endLocal.AddDays(1), tz);
+            periodLabel = $"{startLocal:dd/MM/yyyy} - {endLocal:dd/MM/yyyy}";
+        }
+        else
+        {
+            var targetYear = year ?? TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Year;
+            fromUtc = ToMexicoUtc(new DateTime(targetYear, 1, 1), tz);
+            toUtc = ToMexicoUtc(new DateTime(targetYear + 1, 1, 1), tz);
+            periodLabel = $"Año {targetYear}";
+        }
+
+        var ordersQuery = _db.Orders
+            .AsNoTracking()
+            .Where(o => o.Status == OrderStatus.Delivered && o.MergedIntoOrderId == null);
+
+        if (fromUtc.HasValue)
+            ordersQuery = ordersQuery.Where(o => o.CreatedAt >= fromUtc.Value);
+        if (toUtc.HasValue)
+            ordersQuery = ordersQuery.Where(o => o.CreatedAt < toUtc.Value);
+
+        var orderRows = await ordersQuery
+            .Select(o => new { o.ClientId, o.Subtotal, o.DiscountAmount })
+            .ToListAsync(cancellationToken);
+
+        var statsByClient = new Dictionary<int, (decimal Spent, int Count)>();
+        foreach (var row in orderRows)
+        {
+            var net = Math.Max(0m, row.Subtotal - row.DiscountAmount);
+            if (statsByClient.TryGetValue(row.ClientId, out var current))
+                statsByClient[row.ClientId] = (current.Spent + net, current.Count + 1);
+            else
+                statsByClient[row.ClientId] = (net, 1);
+        }
+
+        var tandaRows = await _db.TandaParticipants
+            .AsNoTracking()
+            .Where(tp => tp.Tanda != null && tp.Tanda.Status != "Cancelled")
+            .Select(tp => new { tp.CustomerId, tp.TandaId })
+            .ToListAsync(cancellationToken);
+
+        var tandasByClient = tandaRows
+            .GroupBy(x => x.CustomerId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.TandaId).Distinct().Count());
+
+        var clients = await _db.Clients
+            .AsNoTracking()
+            .Select(c => new { c.Id, c.Name, c.Phone, c.Tag })
+            .ToListAsync(cancellationToken);
+
+        var normalizedSort = (sortBy ?? "amount").Trim().ToLowerInvariant();
+        var buyers = new List<TopBuyerRankingItemDto>();
+
+        foreach (var c in clients)
+        {
+            if (!includeBlacklist && c.Tag == ClientTag.Blacklist)
+                continue;
+
+            statsByClient.TryGetValue(c.Id, out var orderStats);
+            tandasByClient.TryGetValue(c.Id, out var tandasCount);
+
+            if (orderStats.Spent <= 0 && orderStats.Count == 0 && tandasCount == 0)
+                continue;
+
+            buyers.Add(new TopBuyerRankingItemDto(
+                ClientId: c.Id,
+                Name: (c.Name ?? string.Empty).Trim(),
+                Phone: c.Phone ?? string.Empty,
+                TotalSpent: orderStats.Spent,
+                OrdersCount: orderStats.Count,
+                TandasCount: tandasCount,
+                Tag: c.Tag.ToString()));
+        }
+
+        var ordered = normalizedSort == "orders"
+            ? buyers
+                .OrderByDescending(b => b.OrdersCount)
+                .ThenByDescending(b => b.TotalSpent)
+                .ThenBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(b => b.ClientId)
+                .ToList()
+            : buyers
+                .OrderByDescending(b => b.TotalSpent)
+                .ThenByDescending(b => b.OrdersCount)
+                .ThenBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(b => b.ClientId)
+                .ToList();
+
+        return new TopBuyersRankingResponseDto(
+            TotalOrders: orderRows.Count,
+            PeriodLabel: periodLabel,
+            Buyers: ordered);
+    }
+
+    private static TimeZoneInfo ResolveMexicoTimeZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Matamoros"); }
+        catch
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time (Mexico)"); }
+            catch { return TimeZoneInfo.CreateCustomTimeZone("MX-6", TimeSpan.FromHours(-6), "MX-6", "MX-6"); }
+        }
+    }
+
+    private static DateTime ToMexicoUtc(DateTime localDate, TimeZoneInfo tz)
+    {
+        var unspecified = DateTime.SpecifyKind(localDate.Date, DateTimeKind.Unspecified);
+        return TimeZoneInfo.ConvertTimeToUtc(unspecified, tz);
     }
 }

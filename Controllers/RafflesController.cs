@@ -61,6 +61,28 @@ public class RafflesController : ControllerBase
         }
     }
 
+    [HttpGet("top-buyers-ranking")]
+    public async Task<IActionResult> GetTopBuyersRanking(
+        [FromQuery] int? year = null,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null,
+        [FromQuery] bool allTime = false,
+        [FromQuery] string sortBy = "amount",
+        [FromQuery] bool includeBlacklist = false,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var ranking = await _raffleService.GetTopBuyersRankingAsync(
+                year, fromDate, toDate, allTime, sortBy, includeBlacklist, cancellationToken);
+            return Ok(ranking);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     [HttpGet("by-tanda/{tandaId}")]
     public async Task<IActionResult> GetRafflesByTanda(Guid tandaId)
     {
