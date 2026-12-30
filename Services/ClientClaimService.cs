@@ -345,9 +345,9 @@ public class ClientClaimService : IClientClaimService
             .IgnoreQueryFilters()
             .Where(c => c.AccountId == accountId)
             .GroupJoin(
-                _db.ClientClaimAudits.AsNoTracking().Where(a => a.AccountId == accountId),
-                c => c.Id,
-                a => a.ClientId,
+                _db.ClientClaimAudits.AsNoTracking().IgnoreQueryFilters().Where(a => a.AccountId == accountId),
+                c => new { ClientId = c.Id, c.BusinessId },
+                a => new { a.ClientId, a.BusinessId },
                 (c, audits) => new { c, audits })
             .SelectMany(
                 x => x.audits.DefaultIfEmpty(),

@@ -277,6 +277,7 @@ public class AuthController : ControllerBase
                     .ToListAsync(cancellationToken));
             _db.ClientClaimAudits.RemoveRange(
                 await _db.ClientClaimAudits
+                    .IgnoreQueryFilters()
                     .Where(a => a.AccountId == account.Id)
                     .ToListAsync(cancellationToken));
 

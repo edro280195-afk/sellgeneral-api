@@ -4,9 +4,10 @@ namespace EntregasApi.Models;
 
 public enum ClientMergeMode { Manual = 0, Auto = 1 }
 
-public class ClientMergeAudit
+public class ClientMergeAudit : ITenantOwned
 {
     public int Id { get; set; }
+    public int BusinessId { get; set; }
     public int SourceClientId { get; set; }
     [Required, MaxLength(200)] public string SourceName { get; set; } = "";
     public int TargetClientId { get; set; }

@@ -39,6 +39,7 @@ public class BuyerNotificationController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<List<BuyerNotificationDto>>> List(
         [FromQuery] string? audience,
+        [FromQuery] int? businessId,
         CancellationToken cancellationToken)
     {
         if (!_currentAccount.IsAuthenticated || _currentAccount.AccountId is null)
@@ -49,7 +50,7 @@ public class BuyerNotificationController : ControllerBase
         try
         {
             var list = await _service.GetMyNotificationsAsync(
-                _currentAccount.AccountId.Value, cancellationToken, audience);
+                _currentAccount.AccountId.Value, cancellationToken, audience, businessId);
             return Ok(list);
         }
         catch (InvalidNotificationAudienceException ex)
@@ -65,6 +66,8 @@ public class BuyerNotificationController : ControllerBase
     [HttpPost("{id:guid}/read")]
     public async Task<IActionResult> MarkAsRead(
         Guid id,
+        [FromQuery] string? audience,
+        [FromQuery] int? businessId,
         CancellationToken cancellationToken)
     {
         if (!_currentAccount.IsAuthenticated || _currentAccount.AccountId is null)
@@ -75,12 +78,16 @@ public class BuyerNotificationController : ControllerBase
         try
         {
             await _service.MarkAsReadAsync(
-                _currentAccount.AccountId.Value, id, cancellationToken);
+                _currentAccount.AccountId.Value, id, cancellationToken, audience, businessId);
             return NoContent();
         }
         catch (NotificationNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidNotificationAudienceException ex)
+        {
+            return BadRequest(new { message = ex.Message });
         }
     }
 
@@ -91,6 +98,7 @@ public class BuyerNotificationController : ControllerBase
     [HttpPost("read-all")]
     public async Task<ActionResult<object>> MarkAllAsRead(
         [FromQuery] string? audience,
+        [FromQuery] int? businessId,
         CancellationToken cancellationToken)
     {
         if (!_currentAccount.IsAuthenticated || _currentAccount.AccountId is null)
@@ -101,7 +109,7 @@ public class BuyerNotificationController : ControllerBase
         try
         {
             var count = await _service.MarkAllAsReadAsync(
-                _currentAccount.AccountId.Value, cancellationToken, audience);
+                _currentAccount.AccountId.Value, cancellationToken, audience, businessId);
             return Ok(new { updated = count });
         }
         catch (InvalidNotificationAudienceException ex)
@@ -117,6 +125,7 @@ public class BuyerNotificationController : ControllerBase
     [HttpGet("unread-count")]
     public async Task<ActionResult<int>> UnreadCount(
         [FromQuery] string? audience,
+        [FromQuery] int? businessId,
         CancellationToken cancellationToken)
     {
         if (!_currentAccount.IsAuthenticated || _currentAccount.AccountId is null)
@@ -127,7 +136,7 @@ public class BuyerNotificationController : ControllerBase
         try
         {
             var count = await _service.CountUnreadAsync(
-                _currentAccount.AccountId.Value, cancellationToken, audience);
+                _currentAccount.AccountId.Value, cancellationToken, audience, businessId);
             return Ok(count);
         }
         catch (InvalidNotificationAudienceException ex)

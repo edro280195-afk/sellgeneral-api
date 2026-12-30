@@ -376,6 +376,11 @@ namespace EntregasApi.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("BusinessId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<int?>("DeliveryId")
                         .HasColumnType("integer");
 
@@ -394,6 +399,8 @@ namespace EntregasApi.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
 
                     b.HasIndex("DeliveryId");
 
@@ -548,7 +555,9 @@ namespace EntregasApi.Migrations
                         .HasColumnType("integer");
 
                     b.Property<int>("BusinessId")
-                        .HasColumnType("integer");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
 
                     b.Property<DateTime>("ClaimedAt")
                         .ValueGeneratedOnAdd()
@@ -570,6 +579,8 @@ namespace EntregasApi.Migrations
                     b.HasIndex("AccountId")
                         .HasDatabaseName("IX_ClientClaimAudits_AccountId");
 
+                    b.HasIndex("BusinessId");
+
                     b.HasIndex("ClientId")
                         .HasDatabaseName("IX_ClientClaimAudits_ClientId");
 
@@ -590,6 +601,11 @@ namespace EntregasApi.Migrations
 
                     b.Property<int>("AliasesMoved")
                         .HasColumnType("integer");
+
+                    b.Property<int>("BusinessId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
 
                     b.Property<double>("Confidence")
                         .HasColumnType("double precision");
@@ -624,6 +640,8 @@ namespace EntregasApi.Migrations
                         .HasColumnType("character varying(200)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
 
                     b.ToTable("ClientMergeAudits");
                 });
@@ -3689,6 +3707,12 @@ namespace EntregasApi.Migrations
 
             modelBuilder.Entity("EntregasApi.Models.ChatMessage", b =>
                 {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("EntregasApi.Models.Delivery", "Delivery")
                         .WithMany()
                         .HasForeignKey("DeliveryId")
@@ -3735,6 +3759,24 @@ namespace EntregasApi.Migrations
                         .IsRequired();
 
                     b.Navigation("Client");
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.ClientClaimAudit", b =>
+                {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("EntregasApi.Models.ClientMergeAudit", b =>
+                {
+                    b.HasOne("EntregasApi.Models.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EntregasApi.Models.Delivery", b =>

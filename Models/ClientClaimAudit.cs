@@ -14,7 +14,7 @@ public enum ClientClaimMode
 /// Una Account puede tener N Client (una por vendedora); cada enlace queda registrado
 /// para diagnóstico y para detectar suplantación.
 /// </summary>
-public class ClientClaimAudit
+public class ClientClaimAudit : ITenantOwned
 {
     [Key]
     public int Id { get; set; }

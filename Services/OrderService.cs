@@ -472,6 +472,7 @@ public class OrderService : IOrderService
 
         _db.ClientMergeAudits.Add(new ClientMergeAudit
         {
+            BusinessId = targetClient.BusinessId,
             SourceClientId = sourceId,
             SourceName = sourceName,
             TargetClientId = targetId,

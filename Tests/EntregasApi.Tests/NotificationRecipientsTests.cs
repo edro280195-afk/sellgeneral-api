@@ -224,7 +224,7 @@ public class NotificationRecipientsTests
 
         var inbox = new BuyerNotificationService(w.Ctx);
 
-        var seller = await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None, "seller");
+        var seller = await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None, "seller", w.B.Id);
         var sellerItem = Assert.Single(seller);
         Assert.Equal("⌛ Pedidos por vencer", sellerItem.Title);
         Assert.Equal("seller", sellerItem.Audience);
@@ -236,17 +236,57 @@ public class NotificationRecipientsTests
         Assert.Equal("buyer", buyerItem.Audience);
         Assert.Equal(w.A.Id, buyerItem.BusinessId);
 
-        // Sin filtro (versiones anteriores de la app) se devuelve todo, como antes.
-        Assert.Equal(2, (await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None)).Count);
+        // La bandeja de compradora puede reunir sus tiendas; sin negocio no se
+        // agregan avisos seller de las tiendas administradas.
+        var unscoped = await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None);
+        Assert.Single(unscoped);
+        Assert.Equal("buyer", unscoped[0].Audience);
 
         // El contador de cada campanita solo cuenta lo suyo.
-        Assert.Equal(1, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller"));
+        Assert.Equal(1, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
         Assert.Equal(1, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "buyer"));
 
         // "Marcar todas" en un lado no toca el otro.
         Assert.Equal(1, await inbox.MarkAllAsReadAsync(w.Dual.Id, CancellationToken.None, "buyer"));
         Assert.Equal(0, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "buyer"));
-        Assert.Equal(1, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller"));
+        Assert.Equal(1, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
+    }
+
+    [Fact]
+    public async Task SellerInbox_IsScopedToTheSelectedBusiness()
+    {
+        using var w = await World.SeedAsync();
+        var otherBusiness = NewBusiness("Otra tienda de Dual");
+        w.Ctx.Businesses.Add(otherBusiness);
+        await w.Ctx.SaveChangesAsync();
+        w.Ctx.Memberships.Add(new Membership
+        {
+            AccountId = w.Dual.Id,
+            BusinessId = otherBusiness.Id,
+            Role = MembershipRole.Owner,
+        });
+        await w.Ctx.SaveChangesAsync();
+
+        var push = ServiceWith(w.Ctx, new RecordingFcmService());
+        await push.SendNotificationToBusinessOwnersAsync(w.B.Id, "Aviso B", "Solo negocio B", tag: "general");
+        await push.SendNotificationToBusinessOwnersAsync(otherBusiness.Id, "Aviso C", "Solo negocio C", tag: "general");
+
+        var inbox = new BuyerNotificationService(w.Ctx);
+        Assert.Empty(await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None, "seller"));
+        Assert.Equal(0, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller"));
+        var businessB = Assert.Single(await inbox.GetMyNotificationsAsync(
+            w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
+        var businessC = Assert.Single(await inbox.GetMyNotificationsAsync(
+            w.Dual.Id, CancellationToken.None, "seller", otherBusiness.Id));
+        Assert.Equal("Aviso B", businessB.Title);
+        Assert.Equal("Aviso C", businessC.Title);
+
+        await Assert.ThrowsAsync<NotificationNotFoundException>(() => inbox.MarkAsReadAsync(
+            w.Dual.Id, businessC.Id, CancellationToken.None, "seller", w.B.Id));
+
+        Assert.Equal(1, await inbox.MarkAllAsReadAsync(w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
+        Assert.Equal(0, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
+        Assert.Equal(1, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller", otherBusiness.Id));
     }
 
     [Fact]
@@ -272,18 +312,19 @@ public class NotificationRecipientsTests
             w.B.Id, "💰 Saldos sin cobrar", "Juana debe $500", "/orders", "saldos-sin-cobrar");
 
         var inbox = new BuyerNotificationService(w.Ctx);
-        var visible = Assert.Single(await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None, "seller"));
+        var visible = Assert.Single(await inbox.GetMyNotificationsAsync(
+            w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
 
         // La sacan del equipo de B: deja de ver los avisos de la tienda (nombres, saldos).
         w.Ctx.Memberships.RemoveRange(
             w.Ctx.Memberships.Where(m => m.AccountId == w.Dual.Id && m.BusinessId == w.B.Id));
         await w.Ctx.SaveChangesAsync();
 
-        Assert.Empty(await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None, "seller"));
+        Assert.Empty(await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
         Assert.Empty(await inbox.GetMyNotificationsAsync(w.Dual.Id, CancellationToken.None));
-        Assert.Equal(0, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller"));
+        Assert.Equal(0, await inbox.CountUnreadAsync(w.Dual.Id, CancellationToken.None, "seller", w.B.Id));
         await Assert.ThrowsAsync<NotificationNotFoundException>(() =>
-            inbox.MarkAsReadAsync(w.Dual.Id, visible.Id, CancellationToken.None));
+            inbox.MarkAsReadAsync(w.Dual.Id, visible.Id, CancellationToken.None, "seller", w.B.Id));
     }
 
     [Fact]

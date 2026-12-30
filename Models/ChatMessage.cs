@@ -3,9 +3,12 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace EntregasApi.Models
 {
-    public class ChatMessage
+    public class ChatMessage : ITenantOwned
     {
         public int Id { get; set; }
+
+        /// <summary>Negocio (tenant) dueño de esta conversación.</summary>
+        public int BusinessId { get; set; }
 
         public int? DeliveryRouteId { get; set; }
 

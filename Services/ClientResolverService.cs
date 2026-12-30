@@ -319,6 +319,7 @@ public class ClientResolverService : IClientResolverService
         // 7. Audit log de la fusión (sea Manual o Auto)
         var audit = new ClientMergeAudit
         {
+            BusinessId = target.BusinessId,
             SourceClientId = sourceId,
             SourceName = sourceName,
             TargetClientId = targetId,

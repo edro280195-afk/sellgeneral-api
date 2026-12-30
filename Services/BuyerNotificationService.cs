@@ -18,7 +18,8 @@ public interface IBuyerNotificationService
     Task<List<BuyerNotificationDto>> GetMyNotificationsAsync(
         int accountId,
         CancellationToken cancellationToken = default,
-        string? audience = null);
+        string? audience = null,
+        int? businessId = null);
 
     /// <summary>
     /// Marca una notificación como leída. Lanza
@@ -28,7 +29,9 @@ public interface IBuyerNotificationService
     Task MarkAsReadAsync(
         int accountId,
         Guid notificationId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? audience = null,
+        int? businessId = null);
 
     /// <summary>
     /// Marca como leídas las notificaciones de la cuenta del destinatario
@@ -37,7 +40,8 @@ public interface IBuyerNotificationService
     Task<int> MarkAllAsReadAsync(
         int accountId,
         CancellationToken cancellationToken = default,
-        string? audience = null);
+        string? audience = null,
+        int? businessId = null);
 
     /// <summary>
     /// Cuenta las notificaciones no leídas del destinatario indicado. Se usa
@@ -46,7 +50,8 @@ public interface IBuyerNotificationService
     Task<int> CountUnreadAsync(
         int accountId,
         CancellationToken cancellationToken = default,
-        string? audience = null);
+        string? audience = null,
+        int? businessId = null);
 }
 
 public class NotificationNotFoundException : Exception
@@ -89,9 +94,10 @@ public class BuyerNotificationService : IBuyerNotificationService
     public async Task<List<BuyerNotificationDto>> GetMyNotificationsAsync(
         int accountId,
         CancellationToken cancellationToken = default,
-        string? audience = null)
+        string? audience = null,
+        int? businessId = null)
     {
-        var rows = await VisibleTo(accountId, NormalizeAudience(audience))
+        var rows = await VisibleTo(accountId, NormalizeAudience(audience), businessId)
             .AsNoTracking()
             .OrderByDescending(n => n.CreatedAt)
             .Select(n => new
@@ -147,10 +153,12 @@ public class BuyerNotificationService : IBuyerNotificationService
     public async Task MarkAsReadAsync(
         int accountId,
         Guid notificationId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? audience = null,
+        int? businessId = null)
     {
         // La misma regla de visibilidad que el listado: si no la ves, no existe.
-        var notification = await VisibleTo(accountId, audience: null)
+        var notification = await VisibleTo(accountId, NormalizeAudience(audience), businessId)
             .FirstOrDefaultAsync(n => n.Id == notificationId, cancellationToken);
 
         if (notification is null)
@@ -168,9 +176,10 @@ public class BuyerNotificationService : IBuyerNotificationService
     public async Task<int> MarkAllAsReadAsync(
         int accountId,
         CancellationToken cancellationToken = default,
-        string? audience = null)
+        string? audience = null,
+        int? businessId = null)
     {
-        var unread = await VisibleTo(accountId, NormalizeAudience(audience))
+        var unread = await VisibleTo(accountId, NormalizeAudience(audience), businessId)
             .Where(n => n.ReadAt == null)
             .ToListAsync(cancellationToken);
 
@@ -189,9 +198,10 @@ public class BuyerNotificationService : IBuyerNotificationService
     public async Task<int> CountUnreadAsync(
         int accountId,
         CancellationToken cancellationToken = default,
-        string? audience = null)
+        string? audience = null,
+        int? businessId = null)
     {
-        return await VisibleTo(accountId, NormalizeAudience(audience))
+        return await VisibleTo(accountId, NormalizeAudience(audience), businessId)
             .CountAsync(n => n.ReadAt == null, cancellationToken);
     }
 
@@ -199,7 +209,7 @@ public class BuyerNotificationService : IBuyerNotificationService
     /// Notificaciones que esta cuenta puede ver. Única fuente de la regla de
     /// visibilidad: listado, contador, "marcar todas" y "marcar una" la usan.
     /// </summary>
-    private IQueryable<Notification> VisibleTo(int accountId, string? audience)
+    private IQueryable<Notification> VisibleTo(int accountId, string? audience, int? businessId)
     {
         // IDs de Client enlazados a la cuenta (las notificaciones por pedido
         // solo guardan ClientId).
@@ -209,6 +219,11 @@ public class BuyerNotificationService : IBuyerNotificationService
 
         var query = _db.Notifications.IgnoreQueryFilters()
             .Where(n => n.AccountId == accountId || myClientIds.Contains(n.ClientId))
+            .Where(n => businessId == null || n.BusinessId == businessId.Value)
+            // Una cuenta puede ser dueña de varias tiendas. Los avisos seller
+            // solo se incluyen cuando el caller pide una tienda concreta.
+            .Where(n => n.Audience != NotificationAudience.Seller
+                        || businessId != null && n.BusinessId == businessId.Value)
             // Avisos de la tienda: solo mientras siga siendo dueña/administradora.
             .Where(n => n.Audience != NotificationAudience.Seller
                         || _db.Memberships.Any(m => m.AccountId == accountId
