@@ -172,15 +172,24 @@ public class EntitlementService : IEntitlementService
             {
                 tracked.SubscriptionStatus = SubscriptionStatus.Expired;
                 await _db.SaveChangesAsync(cancellationToken);
+                business.SubscriptionStatus = SubscriptionStatus.Expired;
                 return SubscriptionStatus.Expired;
             }
 
             if (shouldStartPastDueFromTrial)
             {
+                var trialEndsAt = tracked.TrialEndsAt ?? now;
                 tracked.SubscriptionStatus = SubscriptionStatus.PastDue;
-                tracked.CurrentPeriodEndsAt = tracked.TrialEndsAt ?? now;
+                tracked.CurrentPeriodEndsAt = trialEndsAt;
                 tracked.TrialEndsAt = null;
                 await _db.SaveChangesAsync(cancellationToken);
+
+                // CurrentBusiness loads this entity with AsNoTracking. Keep its
+                // request snapshot in sync with the persisted transition so the
+                // first status check observes the same grace window as later calls.
+                business.SubscriptionStatus = SubscriptionStatus.PastDue;
+                business.CurrentPeriodEndsAt = trialEndsAt;
+                business.TrialEndsAt = null;
                 return SubscriptionStatus.PastDue;
             }
 
@@ -189,6 +198,9 @@ public class EntitlementService : IEntitlementService
                 tracked.SubscriptionStatus = SubscriptionStatus.PastDue;
                 tracked.CurrentPeriodEndsAt ??= now;
                 await _db.SaveChangesAsync(cancellationToken);
+
+                business.SubscriptionStatus = SubscriptionStatus.PastDue;
+                business.CurrentPeriodEndsAt = tracked.CurrentPeriodEndsAt;
                 return SubscriptionStatus.PastDue;
             }
         }

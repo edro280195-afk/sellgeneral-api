@@ -34,14 +34,15 @@ public class EntitlementServiceTests
     }
 
     [Fact]
-    public async Task ExpiredTrial_ReturnsPaymentRequiredFromRequiresFeatureFilter()
+    public async Task ExpiredTrial_StartsGraceAndAllowsManualOrdersOnFirstRequest()
     {
         using var ctx = TestDbContextFactory.Create();
+        var trialEndsAt = Now.UtcDateTime.AddMinutes(-1);
         var business = await SeedBusinessAsync(
             ctx,
             planTier: PlanTiers.Pro,
             status: SubscriptionStatus.Trialing,
-            trialEndsAt: Now.UtcDateTime.AddMinutes(-1));
+            trialEndsAt: trialEndsAt);
 
         var service = CreateService(ctx, business.Id);
         var attribute = new RequiresFeatureAttribute(Feature.ManualOrders);
@@ -57,9 +58,20 @@ public class EntitlementServiceTests
                 controller: new object()));
         });
 
-        var result = Assert.IsType<ObjectResult>(context.Result);
-        Assert.Equal(StatusCodes.Status402PaymentRequired, result.StatusCode);
-        Assert.False(nextCalled);
+        Assert.True(nextCalled);
+        Assert.Null(context.Result);
+
+        var snapshot = await service.GetSubscriptionSnapshotAsync();
+        var storedBusiness = await ctx.Businesses.FindAsync(business.Id);
+
+        Assert.Equal(SubscriptionStatus.PastDue, snapshot.SubscriptionStatus);
+        Assert.Equal(SubscriptionAccessLevelNames.Full, snapshot.AccessLevel);
+        Assert.Equal(PlanTiers.Pro, snapshot.EffectivePlanTier);
+        Assert.Equal(3, snapshot.DaysLeft);
+        Assert.False(snapshot.IsLocked);
+        Assert.Equal(SubscriptionStatus.PastDue, storedBusiness?.SubscriptionStatus);
+        Assert.Equal(trialEndsAt, storedBusiness?.CurrentPeriodEndsAt);
+        Assert.Null(storedBusiness?.TrialEndsAt);
     }
 
     [Fact]
@@ -116,6 +128,7 @@ public class EntitlementServiceTests
         Assert.Equal(PlanTiers.Pro, snapshot.EffectivePlanTier);
         Assert.False(snapshot.IsLocked);
         Assert.Equal(1, snapshot.DaysLeft);
+        Assert.Equal(SubscriptionAccessLevelNames.ReadOnly, snapshot.AccessLevel);
         Assert.True(await service.HasFeatureAsync(Feature.Financials));
     }
 

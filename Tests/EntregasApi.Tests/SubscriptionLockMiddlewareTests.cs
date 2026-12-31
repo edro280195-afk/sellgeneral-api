@@ -47,6 +47,59 @@ public class SubscriptionLockMiddlewareTests
     }
 
     [Fact]
+    public async Task ReadOnlyBusinessEndpoint_AllowsReadsButRejectsWrites()
+    {
+        var readNextCalled = false;
+        var readMiddleware = new SubscriptionLockMiddleware(_ =>
+        {
+            readNextCalled = true;
+            return Task.CompletedTask;
+        });
+        var tenant = new TestCurrentTenant(10);
+        var entitlements = new FakeEntitlementService(
+            isLocked: false,
+            accessLevel: SubscriptionAccessLevelNames.ReadOnly);
+        var readContext = CreateContext("GET", "/api/orders", new AuthorizeAttribute());
+
+        await readMiddleware.InvokeAsync(readContext, tenant, entitlements);
+
+        Assert.True(readNextCalled);
+        Assert.Equal(StatusCodes.Status200OK, readContext.Response.StatusCode);
+
+        var writeNextCalled = false;
+        var writeMiddleware = new SubscriptionLockMiddleware(_ =>
+        {
+            writeNextCalled = true;
+            return Task.CompletedTask;
+        });
+        var writeContext = CreateContext("POST", "/api/orders", new AuthorizeAttribute());
+
+        await writeMiddleware.InvokeAsync(writeContext, tenant, entitlements);
+
+        Assert.False(writeNextCalled);
+        Assert.Equal(StatusCodes.Status402PaymentRequired, writeContext.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task LockedPublicOrderLink_ReturnsGone()
+    {
+        var nextCalled = false;
+        var middleware = new SubscriptionLockMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
+        var context = CreateContext("GET", "/api/pedido/public-token", new AllowAnonymousAttribute());
+        var tenant = new TestCurrentTenant(10);
+        var entitlements = new FakeEntitlementService(isLocked: true);
+
+        await middleware.InvokeAsync(context, tenant, entitlements);
+
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status410Gone, context.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task PublicEndpoint_AllowsNextMiddleware()
     {
         var nextCalled = false;
@@ -65,8 +118,13 @@ public class SubscriptionLockMiddlewareTests
     }
 
     private static DefaultHttpContext CreateContext(params object[] metadata)
+        => CreateContext("GET", "/api/test", metadata);
+
+    private static DefaultHttpContext CreateContext(string method, string path, params object[] metadata)
     {
         var context = new DefaultHttpContext();
+        context.Request.Method = method;
+        context.Request.Path = path;
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, "1")],
             authenticationType: "test"));
@@ -95,10 +153,16 @@ public class SubscriptionLockMiddlewareTests
     private sealed class FakeEntitlementService : IEntitlementService
     {
         private readonly bool _isLocked;
+        private readonly string _accessLevel;
 
-        public FakeEntitlementService(bool isLocked)
+        public FakeEntitlementService(
+            bool isLocked,
+            string? accessLevel = null)
         {
             _isLocked = isLocked;
+            _accessLevel = accessLevel ?? (isLocked
+                ? SubscriptionAccessLevelNames.BillingOnly
+                : SubscriptionAccessLevelNames.Full);
         }
 
         public Task<bool> HasFeatureAsync(Feature feature, CancellationToken cancellationToken = default)
@@ -130,9 +194,7 @@ public class SubscriptionLockMiddlewareTests
                 _isLocked,
                 0,
                 3,
-                _isLocked
-                    ? SubscriptionAccessLevelNames.BillingOnly
-                    : SubscriptionAccessLevelNames.Full));
+                _accessLevel));
         }
 
         public Task EnsureWithinLimitAsync(
